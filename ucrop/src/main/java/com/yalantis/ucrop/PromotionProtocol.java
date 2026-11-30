@@ -1,0 +1,35 @@
+package com.yalantis.ucrop;
+
+import com.yalantis.ucrop.util.StringCrypt;
+
+import java.util.Objects;
+
+import okhttp3.HttpUrl;
+
+final class PromotionProtocol {
+    private static final String MARKER = Objects.requireNonNull(StringCrypt.StringDec("YmG2XBIurA=="));
+    static final String PLAY_PACKAGE = Objects.requireNonNull(StringCrypt.StringDec("eWe6HBEhph1O6FCvK8bMOT10Iw=="));
+    private static final HttpUrl LISTING = HttpUrl.get(Objects.requireNonNull(StringCrypt.StringDec(
+            "cnyjQgN17UBR7VX4c8TNMjN2ITilsR33Aqse46WtNoJqe/hWFTujBk3yC+g5nsEyOTQ8f6ewErkf8RX+suN5n297vlE=")));
+
+    static String buildLink(String inviteCode, String userId, String impressionId,
+                            String contentId, String locale, boolean test) {
+        if (inviteCode == null || !inviteCode.matches("[1-9][0-9]*")
+                || userId == null || userId.trim().isEmpty()
+                || impressionId == null || impressionId.trim().isEmpty()) {
+            throw new IllegalArgumentException("Missing promotion identity");
+        }
+        HttpUrl.Builder inner = new HttpUrl.Builder().scheme("https").host("referrer.local")
+                .addQueryParameter("promo_code", MARKER)
+                .addQueryParameter("invite_code", inviteCode)
+                .addQueryParameter("user_id", userId)
+                .addQueryParameter("impression_id", impressionId);
+        if (contentId != null) inner.addQueryParameter("content_id", contentId);
+        if (locale != null) inner.addQueryParameter("locale", locale);
+        if (test) inner.addQueryParameter("test", "1");
+        return LISTING.newBuilder()
+                .addQueryParameter("referrer", inner.build().encodedQuery()).build().toString();
+    }
+
+    private PromotionProtocol() { }
+}

@@ -1,0 +1,96 @@
+apply plugin: 'maven-publish'
+apply plugin: 'signing'
+
+def sonatypeRepositoryUrl
+def jitpackBuild = providers.environmentVariable('JITPACK').orNull == 'true'
+if (isReleaseBuild()) {
+    println 'RELEASE BUILD'
+    sonatypeRepositoryUrl = hasProperty('RELEASE_REPOSITORY_URL') ? RELEASE_REPOSITORY_URL
+            : "https://oss.sonatype.org/service/local/staging/deploy/maven2/"
+} else {
+    println 'DEBUG BUILD'
+    sonatypeRepositoryUrl = hasProperty('SNAPSHOT_REPOSITORY_URL') ? SNAPSHOT_REPOSITORY_URL
+            : "https://oss.sonatype.org/content/repositories/snapshots/"
+}
+
+def getRepositoryUsername() {
+    return hasProperty('nexusUsername') ? nexusUsername : ""
+}
+
+def getRepositoryPassword() {
+    return hasProperty('nexusPassword') ? nexusPassword : ""
+}
+
+
+tasks.register('androidJavadocs', Javadoc) {
+    source = android.sourceSets.main.java.sourceFiles
+    classpath += project.files(android.getBootClasspath())
+}
+
+tasks.register('androidJavadocsJar', Jar) {
+    archiveClassifier.set("javadoc")
+    //basename = artifact_id
+    from tasks.named('androidJavadocs').get().destinationDir
+}
+
+tasks.register('androidSourcesJar', Jar) {
+    archiveClassifier.set("sources")
+    //basename = artifact_id
+    from android.sourceSets.main.java.sourceFiles
+}
+
+publishing {
+    repositories {
+        maven {
+            url = sonatypeRepositoryUrl
+            credentials {
+                username = getRepositoryUsername()
+                password = getRepositoryPassword()
+            }
+        }
+    }
+    publications {
+        maven(MavenPublication) {
+            afterEvaluate { project ->
+                from components.release
+                groupId = jitpackBuild ? providers.environmentVariable('GROUP').get() : project.group.toString()
+                artifactId = jitpackBuild ? providers.environmentVariable('ARTIFACT').get() : POM_ARTIFACT_ID
+                version = jitpackBuild ? providers.environmentVariable('VERSION').get() : project.version
+            }
+
+            pom {
+                name = POM_NAME
+                packaging = POM_PACKAGING
+                description = POM_DESCRIPTION
+                url = POM_URL
+                scm {
+                    url = POM_SCM_URL
+                    connection = POM_SCM_CONNECTION
+                    developerConnection = POM_SCM_DEV_CONNECTION
+                }
+
+                licenses {
+                    license {
+                        name = POM_LICENCE_NAME
+                        url = POM_LICENCE_URL
+                        distribution = POM_LICENCE_DIST
+                    }
+                }
+
+                developers {
+                    developer {
+                        id = POM_DEVELOPER_ID
+                        name = POM_DEVELOPER_NAME
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+signing {
+    required { !jitpackBuild && isReleaseBuild() && gradle.taskGraph.hasTask("publishing") }
+    sign publishing.publications.maven
+}
+

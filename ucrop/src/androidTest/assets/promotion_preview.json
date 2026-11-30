@@ -1,0 +1,70 @@
+{
+  "showStatus": true,
+  "content": {
+    "id": 2,
+    "description": {
+      "zh": "发现新歌、收藏歌单、播放本地音乐。把喜欢的功能装在一起，把听歌的界面做得更好看。",
+      "en": "Discover new songs, save playlists and play music on your phone. Enjoy more of the features you love in a beautifully designed music app."
+    },
+    "zh": "邀请你体验 DoraMusic，让每一次打开，都更接近你喜欢的音乐。",
+    "en": "You are invited to try DoraMusic. Make every listening session a little more you.",
+    "ui": {
+      "zh": {
+        "appName": "DoraMusic",
+        "eyebrow": "给爱听歌的你，一份体验邀请",
+        "headline": "好音乐，值得少一点打扰",
+        "benefits": "更多功能  ·  更少广告  ·  更美界面",
+        "install": "去体验 DoraMusic",
+        "cancel": "下次再说",
+        "footer": "前往 Google Play 查看并安装 · 独立音乐应用",
+        "dismissWait": "{seconds} 秒后可关闭",
+        "storeUnavailable": "暂时无法打开 Google Play，请稍后再试。"
+      },
+      "en": {
+        "appName": "DoraMusic",
+        "eyebrow": "An invitation for music lovers",
+        "headline": "More music. Fewer interruptions.",
+        "benefits": "More features · Fewer ads · Beautiful design",
+        "install": "Try DoraMusic",
+        "cancel": "Maybe later",
+        "footer": "View and install on Google Play · A separate music app",
+        "dismissWait": "Close in {seconds} s",
+        "storeUnavailable": "Could not open Google Play. Please try again later."
+      }
+    }
+  },
+  "apps": {
+    "pure": {
+      "id": 1000,
+      "showStatus": true,
+      "probability": 50,
+      "closeTime": 5,
+      "showTime": "23:00-07:00",
+      "dismissLockSeconds": 3
+    },
+    "pura": {
+      "id": 2000,
+      "showStatus": true,
+      "probability": 50,
+      "closeTime": 5,
+      "showTime": "23:00-07:00",
+      "dismissLockSeconds": 3
+    },
+    "mood": {
+      "id": 3000,
+      "showStatus": true,
+      "probability": 50,
+      "closeTime": 5,
+      "showTime": "23:00-07:00",
+      "dismissLockSeconds": 3
+    },
+    "keep": {
+      "id": 4000,
+      "showStatus": true,
+      "probability": 50,
+      "closeTime": 5,
+      "showTime": "23:00-07:00",
+      "dismissLockSeconds": 3
+    }
+  }
+}

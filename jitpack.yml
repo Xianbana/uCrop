@@ -1,0 +1,5 @@
+# Only the distributable library module is published; sample stays a local demo.
+jdk:
+  - openjdk17
+install:
+  - ./gradlew :ucrop:publishToMavenLocal
