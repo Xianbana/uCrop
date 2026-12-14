@@ -26,8 +26,9 @@
 
     <string name="button_pick_amp_crop"><![CDATA[Pick & Crop]]></string>
     <string name="button_crop_random_image">Crop random image</string>
-    <string name="button_preview_promotion">Preview DoraMusic promotion</string>
-    <string name="promotion_test_title">DoraMusic promotion test</string>
+    <string name="button_preview_promotion">Preview app promotion</string>
+    <string name="button_preview_promotion_video">Preview video interstitial</string>
+    <string name="promotion_test_title">App promotion test</string>
     <string name="button_upload_test_event">Upload test event</string>
     <string name="promotion_test_uploading">Uploading test event…\nLog ID: %1$s</string>
     <string name="promotion_test_response">HTTP %1$d\nLog ID: %2$s\n%3$s</string>

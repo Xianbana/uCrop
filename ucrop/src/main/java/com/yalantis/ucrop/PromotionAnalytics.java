@@ -126,11 +126,9 @@ final class PromotionAnalytics implements AutoCloseable {
         return user;
     }
 
-    Page startPage(String appKey, boolean test) {
-        PromotionSource source = PromotionSource.fromKey(appKey);
-        PromotionSource host = PromotionSource.fromPackage(hostPackage);
-        if (source == null || (!test && source != host)) throw new IllegalStateException("Unsupported promotion host");
-        return new Page(source.appKey, source.inviteCode, resolveUserId(prefs, null), test);
+    Page startPage(PromotionConfig config, boolean test) {
+        if (!test && !config.matchesHost(hostPackage)) throw new IllegalStateException("Unsupported promotion host");
+        return new Page(config.appKey, config.inviteCode, resolveUserId(prefs, null), test);
     }
 
     void track(Page page, String name, String impression, PromotionConfig config, String closeReason) {

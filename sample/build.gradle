@@ -20,6 +20,9 @@ android {
     buildFeatures {
         buildConfig true
     }
+    sourceSets {
+        debug.assets.srcDir(rootProject.file('ucrop/src/androidTest/assets'))
+    }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_1_8
         targetCompatibility JavaVersion.VERSION_1_8

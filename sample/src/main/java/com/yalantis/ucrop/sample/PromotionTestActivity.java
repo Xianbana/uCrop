@@ -2,6 +2,7 @@ package com.yalantis.ucrop.sample;
 
 import android.graphics.Color;
 import android.os.Bundle;
+import android.view.View;
 import android.widget.Button;
 import android.widget.TextView;
 
@@ -67,8 +68,18 @@ public class PromotionTestActivity extends AppCompatActivity {
         mResult = findViewById(R.id.promotion_test_result);
         mUploadButton = findViewById(R.id.button_upload_test_event);
         mUploadButton.setOnClickListener(view -> uploadTestEvent());
-        findViewById(R.id.button_show_promotion_preview).setOnClickListener(view ->
-                UCropDialog.showPreview(this));
+        findViewById(R.id.button_show_promotion_preview).setOnClickListener(view -> {
+            if (BuildConfig.DEBUG) {
+                UCropDialog.showLocalPreview(this, "promotion_preview.json");
+            } else {
+                UCropDialog.showPreview(this);
+            }
+        });
+        if (BuildConfig.DEBUG) {
+            View videoPreview = findViewById(R.id.button_show_promotion_video_preview);
+            videoPreview.setVisibility(View.VISIBLE);
+            videoPreview.setOnClickListener(view -> UCropDialog.showLocalVideoPreview(this, "promotion_preview.json"));
+        }
     }
 
     private void uploadTestEvent() {

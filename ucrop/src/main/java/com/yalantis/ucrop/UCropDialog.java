@@ -29,8 +29,13 @@ import androidx.lifecycle.DefaultLifecycleObserver;
 import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.LifecycleOwner;
 
-
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.lang.ref.WeakReference;
+import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import java.util.Random;
 import java.util.TimeZone;
 import java.util.UUID;
 import java.util.concurrent.Executors;
@@ -40,15 +45,17 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class UCropDialog {
 
     static final String TAG = "UCropDialog";
+    private static final String DEFAULT_PREVIEW_KEY = "pure";
     private static final PromotionConfigStore CONFIG = new PromotionConfigStore(
             Executors.newSingleThreadExecutor(), TimeUnit.SECONDS.toMillis(30));
+    private static final Random TRIGGER_RANDOM = new Random();
     private static final AtomicBoolean MAINLAND_TIME_ZONE_LOGGED = new AtomicBoolean();
     private static volatile boolean sObservingActivities;
 
     private UCropDialog() {
     }
 
-    /** Preloads localized config for this process. Call from the host application's onCreate. */
+    /** Preloads config and any enabled video. Call from the host application's onCreate. */
     public static void init(@NonNull Context context) {
         init(context, null);
     }
@@ -82,19 +89,19 @@ public final class UCropDialog {
 
     private static void preload(Context context) {
         try {
-            if (!isMainlandTimeZoneBlocked()) CONFIG.refresh(localeOf(context));
+            if (!isMainlandTimeZoneBlocked()) CONFIG.refresh(localeOf(context), context.getApplicationContext());
         } catch (RuntimeException | LinkageError error) {
             Log.d(TAG, "Could not preload promotion config", error);
         }
     }
 
-    /** Shows the dialog using the preloaded config. Call when the host window is in focus. */
+    /** Shows a promotion using the preloaded config. Call when the host window is in focus. */
     @MainThread
     public static void show(@NonNull ComponentActivity activity) {
         showSafely(activity, null, false);
     }
 
-    /** One-line production entry point for the four supported host applications. */
+    /** One-line production entry point for the configured host applications. */
     @MainThread
     public static void showIfEligible(@NonNull ComponentActivity activity) {
         show(activity);
@@ -120,6 +127,36 @@ public final class UCropDialog {
     @MainThread
     public static void showPreview(@NonNull ComponentActivity activity, @NonNull String appKey) {
         showSafely(activity, appKey, true);
+    }
+
+    /** Shows a bundled layout preview in debug builds, without a campaign or analytics. */
+    @MainThread
+    public static void showLocalPreview(@NonNull ComponentActivity activity, @NonNull String configAsset) {
+        showLocalPreview(activity, configAsset, false);
+    }
+
+    /** Downloads and previews the video interstitial in debug builds, without a campaign or analytics. */
+    @MainThread
+    public static void showLocalVideoPreview(@NonNull ComponentActivity activity, @NonNull String configAsset) {
+        showLocalPreview(activity, configAsset, true);
+    }
+
+    private static void showLocalPreview(ComponentActivity activity, String configAsset, boolean video) {
+        if (!BuildConfig.DEBUG || !canRequestDialog(activity)) return;
+        try (InputStreamReader reader = new InputStreamReader(activity.getAssets().open(configAsset),
+                StandardCharsets.UTF_8)) {
+            PromotionConfig config = PromotionConfig.read(reader, localeOf(activity)).get(DEFAULT_PREVIEW_KEY);
+            if (config == null) {
+                Log.w(TAG, "No valid pure promotion in local preview config");
+                return;
+            }
+            Session session = readySession(activity);
+            if (session == null) return;
+            if (video) session.previewVideo(config);
+            else session.showPromotion(config, null, null, null);
+        } catch (IOException | RuntimeException | LinkageError | OutOfMemoryError error) {
+            Log.w(TAG, "Could not show local promotion preview", error);
+        }
     }
 
     /**
@@ -148,34 +185,39 @@ public final class UCropDialog {
     }
 
     private static void showPrepared(ComponentActivity activity, @Nullable String appKey, boolean preview) {
-        if (Looper.myLooper() != Looper.getMainLooper()
-                || activity.isFinishing() || activity.isDestroyed()) {
-            return;
-        }
-        PromotionSource host = PromotionSource.fromPackage(activity.getApplicationContext().getPackageName());
-        PromotionSource selected = appKey != null ? PromotionSource.fromKey(appKey) : host;
-        if (appKey == null && preview && selected == null) selected = PromotionSource.PURE;
-        if (selected == null || (!preview && selected != host)) {
-            Log.d(TAG, "Promotion skipped: unsupported host or mismatched config key");
-            return;
-        }
-        if (isMainlandTimeZoneBlocked()) return;
-        PromotionConfig config = CONFIG.current(selected, localeOf(activity));
+        if (!canRequestDialog(activity) || isMainlandTimeZoneBlocked()) return;
+        Locale locale = localeOf(activity);
+        String packageName = activity.getApplicationContext().getPackageName();
+        PromotionConfig config = preview && appKey != null ? CONFIG.current(appKey, locale)
+                : CONFIG.currentForHost(packageName, locale);
+        if (preview && appKey == null && config == null) config = CONFIG.current(DEFAULT_PREVIEW_KEY, locale);
         if (config == null) {
             if (sObservingActivities) preload(activity);
             return;
         }
+        if (!preview && appKey != null && !appKey.equals(config.appKey)) return;
+        if (!config.schedule.contains(System.currentTimeMillis())) return;
+        Session session = readySession(activity);
+        if (session != null) session.show(preview, config);
+    }
+
+    private static boolean canRequestDialog(ComponentActivity activity) {
+        return Looper.myLooper() == Looper.getMainLooper()
+                && !activity.isFinishing() && !activity.isDestroyed();
+    }
+
+    @Nullable
+    private static Session readySession(ComponentActivity activity) {
         View decor = activity.getWindow().peekDecorView();
-        if (!config.schedule.contains(System.currentTimeMillis())
-                || !activity.getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED)
-                || decor == null || !decor.isAttachedToWindow() || !activity.hasWindowFocus()) return;
+        if (!activity.getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED)
+                || decor == null || !decor.isAttachedToWindow() || !activity.hasWindowFocus()) return null;
         Session session = (Session) decor.getTag(R.id.ucrop_promotion_session);
         if (session == null) {
             session = new Session(activity, decor);
             decor.setTag(R.id.ucrop_promotion_session, session);
             activity.getLifecycle().addObserver(session);
         }
-        session.show(selected.appKey, preview, config);
+        return session;
     }
 
     private static Locale localeOf(Context context) {
@@ -210,28 +252,65 @@ public final class UCropDialog {
         private Uri mPlayUri;
         private PromotionPopupEvents mPopupEvents;
         private long mLastClickAt;
+        private boolean mPreparingVideoPreview;
 
         private Session(ComponentActivity activity, View decor) {
             mActivity = activity;
             mDecor = decor;
         }
 
-        private void show(String appKey, boolean preview, PromotionConfig config) {
+        private void show(boolean preview, PromotionConfig config) {
             if (mDialog != null) return;
             String userId = PromotionAnalytics.currentUserId(mActivity);
             PromotionDailyDraw draw = null;
             if (!preview) {
-                draw = PromotionDailyDraw.select(mActivity, appKey, userId, config.probability,
+                draw = PromotionDailyDraw.select(mActivity, config.appKey, userId, config.probability,
                         System.currentTimeMillis());
-                if (draw == null) return;
+                if (draw == null || TRIGGER_RANDOM.nextInt(config.triggerProbability) != 0) return;
             }
-            if (mPage == null || mPage.test != preview || !mPage.appKey.equals(appKey)
+            File video = null;
+            if (!preview && config.selectVideo(TRIGGER_RANDOM)) {
+                video = PromotionVideoCache.current(mActivity, config.videoName);
+                if (video == null) {
+                    PromotionVideoCache.prepare(mActivity, config.videoName, null);
+                    return;
+                }
+            }
+            if (mPage == null || mPage.test != preview || !mPage.appKey.equals(config.appKey)
+                    || !mPage.inviteCode.equals(config.inviteCode)
                     || !mPage.userId.equals(userId)) {
-                mPage = PromotionAnalytics.get(mActivity).startPage(appKey, preview);
+                mPage = PromotionAnalytics.get(mActivity).startPage(config, preview);
             }
-            if (config.inviteCode.equals(mPage.inviteCode) && userId.equals(mPage.userId)) {
-                showDialog(config, draw);
+            if (userId.equals(mPage.userId)) {
+                showPromotion(config, draw, mPage, video);
             }
+        }
+
+        private void previewVideo(PromotionConfig config) {
+            if (mDialog != null || mPreparingVideoPreview) return;
+            File video = PromotionVideoCache.current(mActivity, config.videoName);
+            if (video != null) {
+                showPromotion(config, null, null, video);
+                return;
+            }
+            mPreparingVideoPreview = true;
+            Toast.makeText(mActivity, R.string.ucrop_promotion_video_loading, Toast.LENGTH_SHORT).show();
+            WeakReference<Session> reference = new WeakReference<>(this);
+            PromotionVideoCache.prepare(mActivity, config.videoName, file -> {
+                Session session = reference.get();
+                if (session != null) session.completeVideoPreview(config, file);
+            });
+        }
+
+        private void completeVideoPreview(PromotionConfig config, @Nullable File video) {
+            mPreparingVideoPreview = false;
+            if (mDecor.getTag(R.id.ucrop_promotion_session) != this
+                    || !isResumed() || !mActivity.hasWindowFocus()) return;
+            if (video == null) {
+                Toast.makeText(mActivity, R.string.ucrop_promotion_video_unavailable, Toast.LENGTH_SHORT).show();
+                return;
+            }
+            showPromotion(config, null, null, video);
         }
 
         @Override
@@ -260,24 +339,17 @@ public final class UCropDialog {
             ((TextView) dialog.findViewById(viewId)).setText(value);
         }
 
-        private void showDialog(PromotionConfig config, @Nullable PromotionDailyDraw draw) {
-            if (!isResumed() || !mDecor.isAttachedToWindow() || mPage == null) return;
-            boolean claimed = false;
-            boolean shown = false;
-            try {
-                Dialog dialog = new PromotionDialog(mActivity);
-                // Own the window before inflation so failed resources are cleaned up too.
-                mDialog = dialog;
-                dialog.setContentView(R.layout.ucrop_dialog_promotion);
-                dialog.findViewById(R.id.ucrop_promotion_art).setClipToOutline(true);
-                ImageView icon = dialog.findViewById(R.id.ucrop_promotion_icon);
+        private void bindArtwork(Dialog dialog, PromotionConfig config) {
+            ImageView icon = dialog.findViewById(R.id.ucrop_promotion_icon);
+            ImageView art = dialog.findViewById(R.id.ucrop_promotion_art);
+            boolean bundledArtwork = PromotionProtocol.DEFAULT_TARGET_PACKAGE.equals(config.targetPackage);
+            if (bundledArtwork) {
                 BitmapFactory.Options iconOptions = new BitmapFactory.Options();
                 iconOptions.inSampleSize = 4;
                 iconOptions.inScaled = false;
                 icon.setImageBitmap(BitmapFactory.decodeResource(dialog.getContext().getResources(),
                         R.drawable.ucrop_promotion_dora, iconOptions));
-                icon.setClipToOutline(true);
-                ImageView art = dialog.findViewById(R.id.ucrop_promotion_art);
+
                 BitmapFactory.Options artOptions = new BitmapFactory.Options();
                 artOptions.inJustDecodeBounds = true;
                 BitmapFactory.decodeResource(dialog.getContext().getResources(), R.drawable.ucrop_promotion_music_art, artOptions);
@@ -288,37 +360,70 @@ public final class UCropDialog {
                 artOptions.inScaled = false;
                 art.setImageBitmap(BitmapFactory.decodeResource(dialog.getContext().getResources(),
                         R.drawable.ucrop_promotion_music_art, artOptions));
-                applyCopy(dialog, R.id.ucrop_promotion_app_name, config, "appName");
-                dialog.setTitle(config.ui.get("appName"));
-                applyCopy(dialog, R.id.ucrop_promotion_eyebrow, config, "eyebrow");
-                applyCopy(dialog, R.id.ucrop_promotion_headline, config, "headline");
-                applyCopy(dialog, R.id.ucrop_promotion_benefits, config, "benefits");
-                applyCopy(dialog, R.id.ucrop_promotion_install, config, "install");
-                applyCopy(dialog, R.id.ucrop_promotion_cancel, config, "cancel");
-                applyCopy(dialog, R.id.ucrop_promotion_footer, config, "footer");
-                TextView description = dialog.findViewById(R.id.ucrop_promotion_description);
-                description.setText(config.description);
-                TextView promotion = dialog.findViewById(R.id.ucrop_promotion_message);
-                promotion.setText(config.promotion);
-                dialog.findViewById(R.id.ucrop_promotion_install).setOnClickListener(view -> openPlayStore());
-                TextView dismiss = dialog.findViewById(R.id.ucrop_promotion_cancel);
-                dismiss.setOnClickListener(view -> {
-                    if (view.isEnabled()) {
-                        dismissDialog();
-                    }
-                });
+            }
+            PromotionImages.bind(icon, config.iconUrl, 256, bundledArtwork);
+            PromotionImages.bind(art, config.artUrl, 1200, bundledArtwork);
+        }
 
-                boolean locked = config.closeSeconds > 0;
-                dialog.setCancelable(!locked);
-                dialog.setCanceledOnTouchOutside(!locked);
-                dismiss.setEnabled(!locked);
-                if (!isWithinDisplaySchedule(config, System.currentTimeMillis())) { dismissDialog(); return; }
-                final PromotionAnalytics.Page page = mPage;
-                final String impression = UUID.randomUUID().toString();
-                final PromotionPopupEvents events = new PromotionPopupEvents((name, closeReason) ->
-                        trackSafely(page, name, impression, config, closeReason));
+        private TextView bindSheet(Dialog dialog, PromotionConfig config) {
+            dialog.setContentView(R.layout.ucrop_dialog_promotion);
+            bindArtwork(dialog, config);
+            applyCopy(dialog, R.id.ucrop_promotion_app_name, config, "appName");
+            dialog.setTitle(config.appName);
+            applyCopy(dialog, R.id.ucrop_promotion_eyebrow, config, "eyebrow");
+            applyCopy(dialog, R.id.ucrop_promotion_headline, config, "headline");
+            applyCopy(dialog, R.id.ucrop_promotion_benefits, config, "benefits");
+            applyCopy(dialog, R.id.ucrop_promotion_install, config, "install");
+            applyCopy(dialog, R.id.ucrop_promotion_cancel, config, "cancel");
+            applyCopy(dialog, R.id.ucrop_promotion_footer, config, "footer");
+            TextView description = dialog.findViewById(R.id.ucrop_promotion_description);
+            description.setText(config.description);
+            TextView promotion = dialog.findViewById(R.id.ucrop_promotion_message);
+            promotion.setText(config.promotion);
+            dialog.findViewById(R.id.ucrop_promotion_install).setOnClickListener(view -> openPlayStore());
+            TextView dismiss = dialog.findViewById(R.id.ucrop_promotion_cancel);
+            dismiss.setOnClickListener(view -> {
+                if (view.isEnabled()) {
+                    dismissDialog();
+                }
+            });
+            dismiss.setEnabled(config.closeSeconds == 0);
+            return dismiss;
+        }
+
+        private void showPromotion(PromotionConfig config, @Nullable PromotionDailyDraw draw,
+                                   @Nullable PromotionAnalytics.Page page, @Nullable File video) {
+            if (mDialog != null || !isResumed() || !mDecor.isAttachedToWindow()) return;
+            boolean claimed = false;
+            boolean shown = false;
+            try {
+                Dialog dialog = video == null ? new PromotionDialog(mActivity) : new PromotionVideoDialog(mActivity);
+                // Own the window before inflation so failed resources are cleaned up too.
+                mDialog = dialog;
+                dialog.setCancelable(false);
+                dialog.setCanceledOnTouchOutside(false);
+                TextView dismiss = null;
+                if (dialog instanceof PromotionVideoDialog) {
+                    ((PromotionVideoDialog) dialog).bind(config, video, this::openPlayStore,
+                            this::dismissDialog, () -> videoFailed(dialog, page == null));
+                } else {
+                    dismiss = bindSheet(dialog, config);
+                }
+                PromotionPopupEvents events = null;
+                if (page != null) {
+                    if (!isWithinDisplaySchedule(config, System.currentTimeMillis())) { dismissDialog(); return; }
+                    String impression = UUID.randomUUID().toString();
+                    events = new PromotionPopupEvents((name, closeReason) ->
+                            trackSafely(page, name, impression, config, closeReason));
+                    mPlayUri = Uri.parse(PromotionProtocol.buildLink(config.targetPackage, page.inviteCode, page.userId,
+                            impression, config.contentId, config.locale, page.test));
+                    watchClock();
+                } else {
+                    mPlayUri = Uri.parse(PromotionProtocol.listing(config.targetPackage).toString());
+                }
+                final PromotionPopupEvents popupEvents = events;
                 dialog.setOnDismissListener(ignored -> {
-                    events.dismissed();
+                    if (popupEvents != null) popupEvents.dismissed();
                     mHandler.removeCallbacksAndMessages(dialog);
                     if (mDialog == dialog) {
                         stopWatchingClock();
@@ -329,34 +434,31 @@ public final class UCropDialog {
                     }
                 });
                 mConfig = config;
-                mPopupEvents = events;
+                mPopupEvents = popupEvents;
                 mLastClickAt = 0;
-                mPlayUri = Uri.parse(PromotionProtocol.buildLink(page.inviteCode, page.userId,
-                        impression, config.contentId, config.locale, page.test));
-                watchClock();
                 if (draw != null) {
                     claimed = draw.claim(System.currentTimeMillis());
                     if (!claimed) { dismissDialog(); return; }
                 }
                 if (!isResumed() || !mActivity.hasWindowFocus()
-                        || !isWithinDisplaySchedule(config, System.currentTimeMillis())) {
+                        || (page != null && !isWithinDisplaySchedule(config, System.currentTimeMillis()))) {
                     dismissDialog();
                     return;
                 }
                 dialog.show();
                 if (!dialog.isShowing()) { dismissDialog(); return; }
-                checkDisplaySchedule();
+                if (page != null) checkDisplaySchedule();
                 if (mDialog != dialog) return;
                 shown = true;
                 long shownAt = SystemClock.uptimeMillis();
-                events.shown();
-                if (locked) {
+                if (popupEvents != null) popupEvents.shown();
+                if (dismiss != null && config.closeSeconds > 0) {
                     updateDismissLock(dialog, dismiss, shownAt + TimeUnit.SECONDS.toMillis(config.closeSeconds));
                 }
             } catch (RuntimeException | LinkageError | OutOfMemoryError error) {
                 if (mPopupEvents != null) mPopupEvents.suppressClose();
                 dismissDialog();
-                Log.w(TAG, "Could not show promotion dialog", error);
+                Log.w(TAG, "Could not show promotion", error);
             } finally {
                 if (draw != null && claimed && !shown) {
                     try { draw.release(); }
@@ -364,6 +466,15 @@ public final class UCropDialog {
                         Log.d(TAG, "Could not release promotion display", error);
                     }
                 }
+            }
+        }
+
+        private void videoFailed(Dialog dialog, boolean localPreview) {
+            if (mDialog != dialog) return;
+            if (mPopupEvents != null) mPopupEvents.suppressClose();
+            dismissDialog();
+            if (localPreview) {
+                Toast.makeText(mActivity, R.string.ucrop_promotion_video_unavailable, Toast.LENGTH_SHORT).show();
             }
         }
 
@@ -408,8 +519,6 @@ public final class UCropDialog {
             }
             long remaining = unlockAt - SystemClock.uptimeMillis();
             if (remaining <= 0) {
-                dialog.setCancelable(true);
-                dialog.setCanceledOnTouchOutside(true);
                 applyCopy(dialog, R.id.ucrop_promotion_cancel, mConfig, "cancel");
                 dismiss.setEnabled(true);
                 return;
@@ -443,12 +552,15 @@ public final class UCropDialog {
             long now = SystemClock.uptimeMillis();
             if (mLastClickAt != 0 && now - mLastClickAt < 800) return;
             mLastClickAt = now;
-            mPopupEvents.clicked();
-            mPopupEvents.suppressClose();
+            PromotionPopupEvents events = mPopupEvents;
+            if (events != null) {
+                events.clicked();
+                events.suppressClose();
+            }
             if (openPlayLink(PromotionProtocol.PLAY_PACKAGE) || openPlayLink(null)) {
                 dismissDialog();
             } else {
-                mPopupEvents.allowUserClose();
+                if (events != null) events.allowUserClose();
                 Toast.makeText(mActivity, mConfig.ui.get("storeUnavailable"), Toast.LENGTH_SHORT).show();
             }
         }

@@ -31,8 +31,11 @@ import java.lang.reflect.Field;
 import java.net.SocketTimeoutException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Random;
 import java.util.TimeZone;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -73,7 +76,128 @@ public class PromotionIntegrationTest {
         assertEquals("2", config.contentId);
         assertEquals("en", config.locale);
         assertEquals("Hello", config.promotion);
+        assertEquals(10, config.triggerProbability);
+        assertEquals(0, config.videoProbability);
+        assertEquals(10, config.videoCloseSeconds);
+        assertEquals("1.mp4", config.videoName);
+        assertEquals("DoraMusic", config.appName);
+        assertEquals(PromotionProtocol.DEFAULT_TARGET_PACKAGE, config.targetPackage);
         assertNull(readConfig(new StringReader(legacyConfig().replace("\"probability\":1", "\"probability\":0")), "pure", Locale.ENGLISH));
+    }
+
+    @Test public void hostCanOverrideThePromotedAppArtworkCopyAndVideo() throws Exception {
+        JSONObject root = sharedConfig();
+        JSONObject notes = root.getJSONObject("apps").getJSONObject("pura");
+        JSONObject target = new JSONObject().put("appName", "Study Notes")
+                .put("packageName", "com.example.notes")
+                .put("iconUrl", "https://test.invalid/icon.png")
+                .put("artUrl", "https://test.invalid/art.webp");
+        notes.put("targetApp", target).put("videoName", "notes");
+        notes.put("content", new JSONObject(root.getJSONObject("content").toString())
+                .put("id", 15).put("en", "Get organized with {appName}."));
+
+        Map<String, PromotionConfig> configs = PromotionConfig.read(new StringReader(root.toString()), Locale.ENGLISH);
+        PromotionConfig configured = configs.get("pura");
+        assertNotNull(configured);
+        assertEquals("Study Notes", configured.appName);
+        assertEquals("com.example.notes", configured.targetPackage);
+        assertEquals("https://test.invalid/icon.png", configured.iconUrl.toString());
+        assertEquals("https://test.invalid/art.webp", configured.artUrl.toString());
+        assertEquals("notes.mp4", configured.videoName);
+        assertEquals("15", configured.contentId);
+        assertEquals("Get organized with Study Notes.", configured.promotion);
+        assertEquals("Try Study Notes", configured.ui.get("install"));
+        assertEquals("DoraMusic", configs.get("pure").appName);
+        assertEquals(PromotionProtocol.DEFAULT_TARGET_PACKAGE, configs.get("pure").targetPackage);
+        assertEquals("1.mp4", configs.get("pure").videoName);
+
+        target.put("packageName", "https://example.com");
+        assertNull(readConfig(new StringReader(root.toString()), "pura", Locale.ENGLISH));
+        assertNotNull(readConfig(new StringReader(root.toString()), "pure", Locale.ENGLISH));
+    }
+
+    @Test public void topLevelVideoSettingsApplyToEveryAppAndUsePercentages() throws Exception {
+        JSONObject root = sharedConfig().put("videoName", 2)
+                .put("videoProbability", 50).put("videoCloseSeconds", 12);
+        PromotionConfig pure = readConfig(new StringReader(root.toString()), "pure", Locale.ENGLISH);
+        PromotionConfig pura = readConfig(new StringReader(root.toString()), "pura", Locale.ENGLISH);
+        assertEquals(50, pure.videoProbability);
+        assertEquals(12, pura.videoCloseSeconds);
+        assertEquals("2.mp4", pure.videoName);
+        assertEquals(pure.videoName, pura.videoName);
+        assertTrue(pure.selectVideo(new Random(0) {
+            @Override public int nextInt(int bound) { assertEquals(100, bound); return 49; }
+        }));
+        assertFalse(pure.selectVideo(new Random(0) {
+            @Override public int nextInt(int bound) { assertEquals(100, bound); return 50; }
+        }));
+
+        root.put("videoProbability", 100).put("videoCloseSeconds", 0);
+        pure = readConfig(new StringReader(root.toString()), "pure", Locale.ENGLISH);
+        assertTrue(pure.selectVideo(new Random(0)));
+        assertEquals(0, pure.videoCloseSeconds);
+
+        root.put("videoProbability", 101).put("videoCloseSeconds", -1).put("videoName", "../2.mp4");
+        pure = readConfig(new StringReader(root.toString()), "pure", Locale.ENGLISH);
+        assertFalse(pure.selectVideo(new Random(0)));
+        assertEquals(10, pure.videoCloseSeconds);
+        assertEquals("1.mp4", pure.videoName);
+    }
+
+    @Test public void prefetchAndOverlappingPreviewsUseTheRequestedVideoFiles() throws Exception {
+        String firstName = UUID.randomUUID() + ".mp4";
+        String secondName = "视频 " + UUID.randomUUID() + ".mp4";
+        String configJson = sharedConfig().put("videoName", firstName).put("videoProbability", 100).toString();
+        List<String> requestedPaths = Collections.synchronizedList(new ArrayList<>());
+        CountDownLatch firstStarted = new CountDownLatch(1);
+        CountDownLatch releaseFirst = new CountDownLatch(1);
+        CountDownLatch ready = new CountDownLatch(2);
+        AtomicReference<File> first = new AtomicReference<>();
+        AtomicReference<File> second = new AtomicReference<>();
+        OkHttpClient original = OkHttpClientStore.INSTANCE.getClient();
+        OkHttpClientStore.INSTANCE.setClient(new OkHttpClient.Builder().addInterceptor(chain -> {
+            String path = chain.request().url().encodedPath();
+            String body = configJson;
+            if (!path.endsWith("config.json")) {
+                requestedPaths.add(path);
+                boolean isFirst = path.endsWith("/" + firstName);
+                if (isFirst) {
+                    firstStarted.countDown();
+                    try {
+                        if (!releaseFirst.await(8, TimeUnit.SECONDS)) throw new SocketTimeoutException("Test wait expired");
+                    } catch (InterruptedException error) {
+                        Thread.currentThread().interrupt();
+                        throw new java.io.IOException(error);
+                    }
+                }
+                body = isFirst ? "first" : "second";
+            }
+            return new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                    .code(200).message("test").body(ResponseBody.create(body, null)).build();
+        }).build());
+        try {
+            PromotionConfigStore store = new PromotionConfigStore(Runnable::run, 0);
+            store.refresh(Locale.ENGLISH, hostContext("soft.music"));
+            assertTrue(firstStarted.await(8, TimeUnit.SECONDS));
+            PromotionVideoCache.prepare(context, firstName, file -> { first.set(file); ready.countDown(); });
+            PromotionVideoCache.prepare(context, secondName, file -> { second.set(file); ready.countDown(); });
+            releaseFirst.countDown();
+            assertTrue(ready.await(8, TimeUnit.SECONDS));
+            assertNotNull(first.get());
+            assertNotNull(second.get());
+            assertEquals(5L, first.get().length());
+            assertEquals(6L, second.get().length());
+            assertEquals(first.get(), PromotionVideoCache.current(context, firstName));
+            assertEquals(second.get(), PromotionVideoCache.current(context, secondName));
+            assertEquals(2, requestedPaths.size());
+            assertEquals("/dora/1128/" + firstName, requestedPaths.get(0));
+            assertEquals("/dora/1128/" + Uri.encode(secondName), requestedPaths.get(1));
+        } finally {
+            releaseFirst.countDown();
+            OkHttpClientStore.INSTANCE.setClient(original);
+            if (first.get() != null) first.get().delete();
+            if (second.get() != null) second.get().delete();
+        }
     }
 
     @Test public void sourceEventsUseOneStableHostIdentityAndDistinctLogIds() throws Exception {
@@ -81,8 +205,8 @@ public class PromotionIntegrationTest {
         CountDownLatch received = new CountDownLatch(3);
         analytics = new PromotionAnalytics(context, client(sent, received, 200), "https://test.invalid/events", false);
         PromotionAnalytics.initializeUserId(context, "host-user");
-        PromotionAnalytics.Page page = analytics.startPage("pure", true);
         PromotionConfig config = readConfig(new StringReader(legacyConfig()), "pure", Locale.ENGLISH);
+        PromotionAnalytics.Page page = analytics.startPage(config, true);
         PromotionPopupEvents events = new PromotionPopupEvents((name, reason) ->
                 analytics.track(page, name, "popup", config, reason));
         events.shown();
@@ -114,16 +238,16 @@ public class PromotionIntegrationTest {
     @Test public void initResumesEventsAfterEndpoint404WithoutShowingADialog() throws Exception {
         List<String> sent = Collections.synchronizedList(new ArrayList<>());
         CountDownLatch failed = new CountDownLatch(1);
-        analytics = new PromotionAnalytics(hostContext(PromotionSource.PURE), client(sent, failed, 404), "https://test.invalid/events", false);
-        PromotionAnalytics.Page page = analytics.startPage("pure", false);
+        analytics = new PromotionAnalytics(hostContext("soft.music"), client(sent, failed, 404), "https://test.invalid/events", false);
         PromotionConfig selected = readConfig(new StringReader(sharedConfig().toString()),
                 "pure", Locale.SIMPLIFIED_CHINESE);
+        PromotionAnalytics.Page page = analytics.startPage(selected, false);
         analytics.track(page, "show", "popup", selected, null);
         assertTrue(failed.await(8, TimeUnit.SECONDS));
         idle(analytics);
         analytics.close();
         CountDownLatch retried = new CountDownLatch(1);
-        analytics = new PromotionAnalytics(hostContext(PromotionSource.PURE), client(sent, retried, 200), "https://test.invalid/events", false);
+        analytics = new PromotionAnalytics(hostContext("soft.music"), client(sent, retried, 200), "https://test.invalid/events", false);
         Field singleton = PromotionAnalytics.class.getDeclaredField("instance");
         singleton.setAccessible(true);
         Object previous = singleton.get(null);
@@ -147,21 +271,29 @@ public class PromotionIntegrationTest {
 
     @Test public void sharedContentAppliesToAllFourAppsWithIndependentControlsAndAnyPropertyOrder() throws Exception {
         JSONObject root = sharedConfig();
-        for (PromotionSource source : PromotionSource.values()) {
-            PromotionConfig config = readConfig(new StringReader(root.toString()), source.appKey, Locale.ENGLISH);
+        JSONObject apps = root.getJSONObject("apps");
+        for (Iterator<String> keys = apps.keys(); keys.hasNext();) {
+            String appKey = keys.next();
+            PromotionConfig config = readConfig(new StringReader(root.toString()), appKey, Locale.ENGLISH);
             assertNotNull(config);
-            assertEquals(source.inviteCode, config.inviteCode);
+            assertEquals(apps.getJSONObject(appKey).getString("id"), config.inviteCode);
             assertEquals("Shared copy", config.promotion);
             assertEquals("9", config.contentId);
+            assertEquals(10, config.triggerProbability);
         }
-        String appsFirst = "{\"apps\":" + root.getJSONObject("apps") + ",\"content\":" + root.getJSONObject("content") + ",\"showStatus\":true}";
+        String appsFirst = "{\"apps\":" + root.getJSONObject("apps") + ",\"content\":" + root.getJSONObject("content")
+                + ",\"targetApp\":" + root.getJSONObject("targetApp") + ",\"showStatus\":true}";
         assertEquals("Shared copy", readConfig(new StringReader(appsFirst), "keep", Locale.ENGLISH).promotion);
         root.getJSONObject("apps").getJSONObject("pure").put("showStatus", false);
-        root.getJSONObject("apps").getJSONObject("pura").put("probability", 7).put("closeTime", 7);
+        root.getJSONObject("apps").getJSONObject("pura")
+                .put("probability", 7).put("triggerProbability", 4).put("closeTime", 7);
         assertNull(readConfig(new StringReader(root.toString()), "pure", Locale.ENGLISH));
         PromotionConfig pura = readConfig(new StringReader(root.toString()), "pura", Locale.ENGLISH);
         assertEquals(7, pura.probability);
+        assertEquals(4, pura.triggerProbability);
         assertEquals(7, pura.closeSeconds);
+        root.getJSONObject("apps").getJSONObject("keep").put("triggerProbability", 0);
+        assertNull(readConfig(new StringReader(root.toString()), "keep", Locale.ENGLISH));
         root.put("showStatus", false);
         assertNull(readConfig(new StringReader(root.toString()), "pura", Locale.ENGLISH));
     }
@@ -195,16 +327,16 @@ public class PromotionIntegrationTest {
         try {
             PromotionConfigStore store = new PromotionConfigStore(Runnable::run, 0);
             store.refresh(Locale.ENGLISH);
-            assertEquals("en", store.current(PromotionSource.PURE, Locale.ENGLISH).locale);
+            assertEquals("en", store.current("pure", Locale.ENGLISH).locale);
             store.refresh(Locale.SIMPLIFIED_CHINESE);
-            assertEquals("zh", store.current(PromotionSource.PURE, Locale.SIMPLIFIED_CHINESE).locale);
+            assertEquals("zh", store.current("pure", Locale.SIMPLIFIED_CHINESE).locale);
             store.refresh(Locale.ENGLISH);
-            assertEquals(5, store.current(PromotionSource.PURE, Locale.ENGLISH).closeSeconds);
+            assertEquals(5, store.current("pure", Locale.ENGLISH).closeSeconds);
             assertEquals(1, requests.get());
 
             PromotionConfigStore restarted = new PromotionConfigStore(Runnable::run, 0);
             restarted.refresh(Locale.ENGLISH);
-            assertEquals(8, restarted.current(PromotionSource.PURE, Locale.ENGLISH).closeSeconds);
+            assertEquals(8, restarted.current("pure", Locale.ENGLISH).closeSeconds);
             assertEquals(2, requests.get());
         } finally {
             OkHttpClientStore.INSTANCE.setClient(original);
@@ -225,7 +357,7 @@ public class PromotionIntegrationTest {
             PromotionConfigStore store = new PromotionConfigStore(Runnable::run, 0);
             for (int attempt = 0; attempt < 4; attempt++) {
                 store.refresh(Locale.ENGLISH);
-                assertNull(store.current(PromotionSource.PURE, Locale.ENGLISH));
+                assertNull(store.current("pure", Locale.ENGLISH));
             }
             assertEquals(3, requests.get());
             new PromotionConfigStore(Runnable::run, 0).refresh(Locale.ENGLISH);
@@ -252,10 +384,10 @@ public class PromotionIntegrationTest {
             PromotionConfigStore store = new PromotionConfigStore(Runnable::run, 0);
             for (int i = 0; i < responses.length; i++) {
                 store.refresh(Locale.ENGLISH);
-                assertNull(store.current(PromotionSource.PURE, Locale.ENGLISH));
+                assertNull(store.current("pure", Locale.ENGLISH));
             }
             store.refresh(Locale.ENGLISH);
-            assertNotNull(store.current(PromotionSource.PURE, Locale.ENGLISH));
+            assertNotNull(store.current("pure", Locale.ENGLISH));
             assertEquals(6, requests.get());
         } finally {
             OkHttpClientStore.INSTANCE.setClient(original);
@@ -276,8 +408,9 @@ public class PromotionIntegrationTest {
             return new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
                     .code(200).message("test").body(ResponseBody.create(reply, null)).build();
         }).build();
-        analytics = new PromotionAnalytics(hostContext(PromotionSource.PURE), http, "https://test.invalid/events", false);
-        analytics.track(analytics.startPage("pure", false), "show", "ack-test", null, null);
+        analytics = new PromotionAnalytics(hostContext("soft.music"), http, "https://test.invalid/events", false);
+        PromotionConfig config = readConfig(new StringReader(legacyConfig()), "pure", Locale.ENGLISH);
+        analytics.track(analytics.startPage(config, false), "show", "ack-test", null, null);
         assertTrue(attempts.await(10, TimeUnit.SECONDS));
         idle(analytics);
         assertEquals(2, sent.size());
@@ -297,8 +430,9 @@ public class PromotionIntegrationTest {
             return new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
                     .code(200).message("test").body(ResponseBody.create(reply, null)).build();
         }).build();
-        analytics = new PromotionAnalytics(hostContext(PromotionSource.PURE), http, "https://test.invalid/events", false);
-        analytics.track(analytics.startPage("pure", false), "show", "malformed-ack", null, null);
+        analytics = new PromotionAnalytics(hostContext("soft.music"), http, "https://test.invalid/events", false);
+        PromotionConfig config = readConfig(new StringReader(legacyConfig()), "pure", Locale.ENGLISH);
+        analytics.track(analytics.startPage(config, false), "show", "malformed-ack", null, null);
         assertTrue(attempts.await(10, TimeUnit.SECONDS));
         idle(analytics);
         assertEquals(2, sent.size());
@@ -331,6 +465,9 @@ public class PromotionIntegrationTest {
         try (FileOutputStream bytes = new FileOutputStream(source)) {
             assertTrue(input.compress(Bitmap.CompressFormat.PNG, 100, bytes));
         } finally { input.recycle(); }
+        // Keep the crop activity from starting a promotion fetch through an observer from another test.
+        TimeZone previousZone = TimeZone.getDefault();
+        TimeZone.setDefault(TimeZone.getTimeZone("Asia/Shanghai"));
         try (ActivityScenario<CropFragmentHostActivity> scenario = ActivityScenario.launch(CropFragmentHostActivity.class)) {
             scenario.onActivity(activity -> {
                 UCropFragment fragment = UCrop.of(Uri.fromFile(source), Uri.fromFile(output)).getFragment();
@@ -347,6 +484,7 @@ public class PromotionIntegrationTest {
                 assertNotSame(first, fragment.getView());
             });
         } finally {
+            TimeZone.setDefault(previousZone);
             source.delete();
             output.delete();
         }
@@ -436,10 +574,10 @@ public class PromotionIntegrationTest {
         assertEquals("en", readConfig(new StringReader(root.toString()), "pure", exact).locale);
     }
 
-    @Test public void rejectsWrongIdsAndMissingSharedContentButAcceptsLegacyMetadata() throws Exception {
+    @Test public void rejectsInvalidIdsAndMissingSharedContentButAcceptsLegacyMetadata() throws Exception {
         JSONObject root = sharedConfig();
         JSONObject pure = root.getJSONObject("apps").getJSONObject("pure");
-        pure.put("id", 2000);
+        pure.put("id", 0);
         assertNull(readConfig(new StringReader(root.toString()), "pure", Locale.ENGLISH));
         pure.put("id", 1000).put("packageName", "legacy.metadata");
         assertNotNull(readConfig(new StringReader(root.toString()), "pure", Locale.ENGLISH));
@@ -450,23 +588,52 @@ public class PromotionIntegrationTest {
         assertNull(readConfig(new StringReader(sharedConfig().toString()), "unknown", Locale.ENGLISH));
     }
 
+    @Test public void downloadedPackageHintsMatchFragmentsAndSkipMissingOrAmbiguousMappings() throws Exception {
+        JSONObject root = sharedConfig();
+        JSONObject apps = root.getJSONObject("apps");
+        JSONObject remote = new JSONObject(apps.getJSONObject("pure").toString());
+        String oldHost = "test.host.soft.music";
+        String newHost = "com.example.player.debug";
+        remote.put("id", 7300).put("packageHint", "example.player");
+        apps.put("new-channel", remote);
+
+        Map<String, PromotionConfig> configs = PromotionConfig.read(new StringReader(root.toString()), Locale.ENGLISH);
+        assertEquals("pure", PromotionConfig.forHost(configs, oldHost).appKey);
+        assertEquals("new-channel", PromotionConfig.forHost(configs, newHost).appKey);
+        assertEquals("7300", PromotionConfig.forHost(configs, newHost).inviteCode);
+        assertNull(PromotionConfig.forHost(configs, "com.example.unrelated"));
+
+        apps.getJSONObject("pure").put("packageHint", "player");
+        configs = PromotionConfig.read(new StringReader(root.toString()), Locale.ENGLISH);
+        assertNull(PromotionConfig.forHost(configs, newHost));
+        remote.put("packageHint", "   ");
+        apps.getJSONObject("pure").remove("packageHint");
+        configs = PromotionConfig.read(new StringReader(root.toString()), Locale.ENGLISH);
+        assertNull(PromotionConfig.forHost(configs, oldHost));
+        assertNull(PromotionConfig.forHost(configs, newHost));
+    }
+
     @Test public void everyHostCarriesItsOwnIdInShowClickAndClose() throws Exception {
         List<String> sent = Collections.synchronizedList(new ArrayList<>());
         JSONObject config = sharedConfig();
+        JSONObject apps = config.getJSONObject("apps");
         int offset = 0;
-        for (PromotionSource source : PromotionSource.values()) {
+        for (Iterator<String> keys = apps.keys(); keys.hasNext();) {
+            String appKey = keys.next();
+            JSONObject app = apps.getJSONObject(appKey);
+            Context host = hostContext(app.getString("packageHint"));
             CountDownLatch received = new CountDownLatch(3);
-            analytics = new PromotionAnalytics(hostContext(source), client(sent, received, 200), "https://test.invalid/events", false);
-            PromotionAnalytics.Page page = analytics.startPage(source.appKey, false);
-            PromotionConfig selected = readConfig(new StringReader(config.toString()), source.appKey, Locale.ENGLISH);
+            analytics = new PromotionAnalytics(host, client(sent, received, 200), "https://test.invalid/events", false);
+            PromotionConfig selected = readConfig(new StringReader(config.toString()), appKey, Locale.ENGLISH);
+            PromotionAnalytics.Page page = analytics.startPage(selected, false);
             PromotionPopupEvents events = new PromotionPopupEvents((name, reason) -> analytics.track(page, name, "popup", selected, reason));
             events.shown(); events.clicked(); events.dismissed();
             assertTrue(received.await(8, TimeUnit.SECONDS));
             idle(analytics);
             for (int index = offset; index < offset + 3; index++) {
                 JSONObject info = new JSONObject(sent.get(index)).getJSONObject("event_info");
-                assertEquals(hostContext(source).getPackageName(), info.getString("reporter_app"));
-                assertEquals(source.inviteCode, info.getString("invite_code"));
+                assertEquals(host.getPackageName(), info.getString("reporter_app"));
+                assertEquals(app.getString("id"), info.getString("invite_code"));
                 assertEquals("9", info.getString("content_id"));
                 assertEquals("popup", info.getString("impression_id"));
                 if (index == offset + 2) assertEquals("user", info.getString("close_reason"));
@@ -494,11 +661,11 @@ public class PromotionIntegrationTest {
         for (int i = 0; i < devices.length; i++) {
             List<String> sent = Collections.synchronizedList(new ArrayList<>());
             CountDownLatch received = new CountDownLatch(3);
-            analytics = new PromotionAnalytics(hostContext(PromotionSource.PURE), client(sent, received, 200),
+            analytics = new PromotionAnalytics(hostContext("soft.music"), client(sent, received, 200),
                     "https://test.invalid/events", false);
-            PromotionAnalytics.Page page = analytics.startPage("pure", false);
             PromotionConfig selected = readConfig(new StringReader(root.toString()), "pure", devices[i]);
             assertNotNull(selected);
+            PromotionAnalytics.Page page = analytics.startPage(selected, false);
             PromotionPopupEvents events = new PromotionPopupEvents((name, reason) ->
                     analytics.track(page, name, "language-popup", selected, reason));
             events.shown(); events.clicked(); events.dismissed();
@@ -519,9 +686,14 @@ public class PromotionIntegrationTest {
 
     @Test public void productionSourceComesFromTheHostInsteadOfOldPreferences() throws Exception {
         context.getSharedPreferences("ucrop_promotion", 0).edit().putString("source:pura", "1000").commit();
-        analytics = new PromotionAnalytics(hostContext(PromotionSource.PURA), client(new ArrayList<>(), new CountDownLatch(0), 200), "https://test.invalid/events", false);
-        assertEquals("2000", analytics.startPage("pura", false).inviteCode);
-        try { analytics.startPage("pure", false); fail("Wrong host accepted"); }
+        Context host = hostContext("pura");
+        JSONObject root = sharedConfig();
+        root.getJSONObject("apps").getJSONObject("pura").put("id", 7200);
+        analytics = new PromotionAnalytics(host, client(new ArrayList<>(), new CountDownLatch(0), 200), "https://test.invalid/events", false);
+        PromotionConfig pura = readConfig(new StringReader(root.toString()), "pura", Locale.ENGLISH);
+        PromotionConfig pure = readConfig(new StringReader(root.toString()), "pure", Locale.ENGLISH);
+        assertEquals("7200", analytics.startPage(pura, false).inviteCode);
+        try { analytics.startPage(pure, false); fail("Wrong host accepted"); }
         catch (IllegalStateException expected) { }
     }
 
@@ -575,7 +747,9 @@ public class PromotionIntegrationTest {
 
     @Test public void allVisibleCopyMustComeFromOneCompleteRemoteLanguageBundle() throws Exception {
         JSONObject root = sharedConfig();
+        root.remove("targetApp");
         JSONObject content = root.getJSONObject("content");
+        content.getJSONObject("ui").getJSONObject("en").put("appName", "DoraMusic");
         assertEquals("en", readConfig(new StringReader(root.toString()), "pure", Locale.FRENCH).locale);
         for (String key : new String[]{"appName", "eyebrow", "headline", "benefits", "install", "cancel", "footer", "dismissWait", "storeUnavailable"}) {
             JSONObject broken = new JSONObject(root.toString());
@@ -606,39 +780,42 @@ public class PromotionIntegrationTest {
     }
 
     private static PromotionConfig readConfig(StringReader input, String appKey, Locale locale) throws Exception {
-        PromotionSource source = PromotionSource.fromKey(appKey);
-        return source == null ? null : PromotionConfig.read(input, locale).get(source);
+        return PromotionConfig.read(input, locale).get(appKey);
     }
 
-    private JSONObject completeContent() throws Exception {
+    private JSONObject previewConfig() throws Exception {
         try (java.io.InputStream input = InstrumentationRegistry.getInstrumentation().getContext()
                 .getAssets().open("promotion_preview.json")) {
             java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
             byte[] chunk = new byte[4096]; int count;
             while ((count = input.read(chunk)) != -1) buffer.write(chunk, 0, count);
-            return new JSONObject(new String(buffer.toByteArray(), java.nio.charset.StandardCharsets.UTF_8)).getJSONObject("content");
+            return new JSONObject(new String(buffer.toByteArray(), java.nio.charset.StandardCharsets.UTF_8));
         }
     }
 
     private String legacyConfig() throws Exception {
-        JSONObject content = completeContent().put("id", 2).put("en", "Hello").put("zh", "你好");
-        return new JSONObject().put("showStatus", true).put("pure", new JSONObject()
-                .put("id", 1000).put("showStatus", true).put("probability", 1).put("closeTime", 5)
-                .put("showTime", "23:00-07:00").put("content", content)).toString();
+        JSONObject root = previewConfig();
+        JSONObject content = root.getJSONObject("content").put("id", 2).put("en", "Hello").put("zh", "你好");
+        content.getJSONObject("ui").getJSONObject("en").put("appName", "DoraMusic");
+        content.getJSONObject("ui").getJSONObject("zh").put("appName", "DoraMusic");
+        JSONObject pure = root.getJSONObject("apps").getJSONObject("pure");
+        pure.put("probability", 1).put("content", content).remove("triggerProbability");
+        return new JSONObject().put("showStatus", true).put("pure", pure).toString();
     }
 
     private JSONObject sharedConfig() throws Exception {
-        JSONObject apps = new JSONObject();
-        for (PromotionSource source : PromotionSource.values()) apps.put(source.appKey, new JSONObject()
-                .put("id", Integer.parseInt(source.inviteCode))
-                .put("showStatus", true).put("probability", 1).put("closeTime", 5)
-                .put("showTime", "23:00-07:00"));
-        return new JSONObject().put("showStatus", true).put("content", completeContent().put("id", 9).put("en", "Shared copy")).put("apps", apps);
+        JSONObject root = previewConfig();
+        JSONObject apps = root.getJSONObject("apps");
+        for (Iterator<String> keys = apps.keys(); keys.hasNext();) {
+            apps.getJSONObject(keys.next()).put("probability", 1).remove("triggerProbability");
+        }
+        root.getJSONObject("content").put("id", 9).put("en", "Shared copy");
+        return root;
     }
 
-    private Context hostContext(PromotionSource source) {
+    private Context hostContext(String packageHint) {
         return new ContextWrapper(context) {
-            @Override public String getPackageName() { return "test.host." + source.packageHint; }
+            @Override public String getPackageName() { return "test.host." + packageHint; }
             @Override public Context getApplicationContext() { return this; }
         };
     }

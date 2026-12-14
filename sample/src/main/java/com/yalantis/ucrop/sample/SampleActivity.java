@@ -263,8 +263,12 @@ public class SampleActivity extends BaseActivity implements UCropFragmentCallbac
 
     @SuppressWarnings("ConstantConditions")
     private void setupUI() {
-        findViewById(R.id.button_preview_promotion).setOnClickListener(v ->
-                startActivity(new Intent(this, PromotionTestActivity.class)));
+        if (BuildConfig.DEBUG) {
+            View promotionPreview = findViewById(R.id.button_preview_promotion);
+            promotionPreview.setVisibility(View.VISIBLE);
+            promotionPreview.setOnClickListener(v ->
+                    startActivity(new Intent(this, PromotionTestActivity.class)));
+        }
         findViewById(R.id.button_crop).setOnClickListener(new OcCropButtonClickListener() {
             @Override
             public void onValidatedClick(View v) {

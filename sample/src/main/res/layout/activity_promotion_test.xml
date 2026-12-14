@@ -38,6 +38,14 @@
                 android:text="@string/button_preview_promotion"
                 android:textColor="@android:color/white" />
 
+            <Button
+                android:id="@+id/button_show_promotion_video_preview"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/button_preview_promotion_video"
+                android:textColor="@android:color/white"
+                android:visibility="gone" />
+
             <TextView
                 android:id="@+id/promotion_test_result"
                 android:layout_width="match_parent"

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="cut_cover_white">#FFFFFFFF</color>
+    <color name="cut_cover_text_primary">#FFFFFFFF</color>
+    <color name="cut_cover_text_secondary">#FFB8BCC8</color>
+    <color name="cut_cover_install_green">#FF27AE60</color>
+    <color name="cut_cover_progress_track">#FF5F6368</color>
+    <color name="cut_cover_progress_active">#FFF9AB00</color>
+</resources>

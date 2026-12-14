@@ -16,7 +16,7 @@ public class PromotionHostActivity extends ComponentActivity {
 
     static Context pureHost(Context context) {
         return new ContextWrapper(context) {
-            @Override public String getPackageName() { return "test.host.soft.music"; }
+            @Override public String getPackageName() { return "test.remote.host"; }
         };
     }
 

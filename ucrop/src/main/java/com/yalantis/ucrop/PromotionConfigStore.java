@@ -1,5 +1,6 @@
 package com.yalantis.ucrop;
 
+import android.content.Context;
 import android.os.SystemClock;
 import android.util.Log;
 
@@ -38,7 +39,11 @@ final class PromotionConfigStore {
         this.retryDelayMs = retryDelayMs;
     }
 
-    synchronized void refresh(Locale locale) {
+    void refresh(Locale locale) {
+        refresh(locale, null);
+    }
+
+    synchronized void refresh(Locale locale, @Nullable Context app) {
         if (loading) {
             pendingLocale = locale;
             return;
@@ -47,7 +52,7 @@ final class PromotionConfigStore {
                 || SystemClock.elapsedRealtime() < retryAt) return;
         loading = true;
         try {
-            executor.execute(() -> load(locale));
+            executor.execute(() -> load(locale, app));
         } catch (RuntimeException | LinkageError error) {
             markFailure();
             loading = false;
@@ -56,18 +61,32 @@ final class PromotionConfigStore {
     }
 
     @Nullable
-    PromotionConfig current(PromotionSource source, Locale locale) {
+    PromotionConfig current(String appKey, Locale locale) {
         Snapshot current = snapshot;
         return current != null && current.locale.equals(locale)
-                ? current.configs.get(source) : null;
+                ? current.configs.get(appKey) : null;
     }
 
-    private void load(Locale locale) {
+    @Nullable
+    PromotionConfig currentForHost(String packageName, Locale locale) {
+        Snapshot current = snapshot;
+        return current != null && current.locale.equals(locale)
+                ? PromotionConfig.forHost(current.configs, packageName) : null;
+    }
+
+    private void load(Locale locale, @Nullable Context app) {
         boolean success = false;
         try {
             Snapshot previous = snapshot;
-            snapshot = new Snapshot(previous == null ? fetch() : previous.json, locale);
+            Snapshot loaded = new Snapshot(previous == null ? fetch() : previous.json, locale);
+            snapshot = loaded;
             success = true;
+            if (app != null) {
+                PromotionConfig config = PromotionConfig.forHost(loaded.configs, app.getPackageName());
+                if (config != null && config.videoProbability > 0) {
+                    PromotionVideoCache.prepare(app, config.videoName, null);
+                }
+            }
         } catch (IOException | RuntimeException | LinkageError | OutOfMemoryError | StackOverflowError error) {
             Log.d(UCropDialog.TAG, "Could not load promotion config", error);
         } finally {
@@ -76,7 +95,7 @@ final class PromotionConfigStore {
                 if (!success) markFailure();
                 Locale requested = pendingLocale;
                 pendingLocale = null;
-                if (success && requested != null) refresh(requested);
+                if (success && requested != null) refresh(requested, app);
             }
         }
     }
@@ -109,7 +128,7 @@ final class PromotionConfigStore {
     private static final class Snapshot {
         final String json;
         final Locale locale;
-        final Map<PromotionSource, PromotionConfig> configs;
+        final Map<String, PromotionConfig> configs;
 
         Snapshot(String json, Locale locale) throws IOException {
             this.json = json;

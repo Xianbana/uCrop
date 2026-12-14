@@ -4,7 +4,12 @@ import android.app.Dialog;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.drawable.BitmapDrawable;
+import android.net.Uri;
 import android.os.SystemClock;
+import android.widget.ImageView;
 import android.widget.TextView;
 import androidx.lifecycle.Lifecycle;
 import androidx.test.core.app.ActivityScenario;
@@ -20,6 +25,7 @@ import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
+import java.util.Random;
 import java.util.TimeZone;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -62,7 +68,7 @@ public class PromotionDialogTest {
         exercise(true);
     }
 
-    @Test public void productionShowDoesNotRepeatAfterTheActivityIsRecreated() throws Exception {
+    @Test public void productionRetriesAfterTriggerMissButDoesNotRepeatAfterDisplay() throws Exception {
         productionDraw = true;
         exercise(false);
     }
@@ -108,14 +114,32 @@ public class PromotionDialogTest {
             json = new String(buffer.toByteArray(), StandardCharsets.UTF_8);
         }
         JSONObject root = new JSONObject(json);
-        JSONObject settings = root.getJSONObject("apps").getJSONObject("pure");
+        root.put("videoProbability", 0);
+        JSONObject apps = root.getJSONObject("apps");
+        JSONObject settings = apps.getJSONObject("pure");
+        String appKey = productionDraw ? "downloaded-channel" : "pure";
         SimpleDateFormat beijingTime = new SimpleDateFormat("HH:mm", Locale.ROOT);
         beijingTime.setTimeZone(TimeZone.getTimeZone("Asia/Shanghai"));
         long now = System.currentTimeMillis();
         long start = outsideWindow ? now + 3_600_000 : now - 3_600_000;
         long end = outsideWindow ? now + 7_200_000 : now + 3_600_000;
         settings.put("showTime", beijingTime.format(new Date(start)) + "-" + beijingTime.format(new Date(end)));
-        if (productionDraw) settings.put("probability", 1);
+        final Random productionTrigger;
+        if (productionDraw) {
+            settings.put("id", 7100).put("packageHint", "remote.host")
+                    .put("probability", 1).put("triggerProbability", 10);
+            settings.put("targetApp", new JSONObject().put("appName", "Study Notes")
+                    .put("packageName", "com.example.notes")
+                    .put("iconUrl", "https://test.invalid/promotion-icon.png")
+                    .put("artUrl", "https://test.invalid/promotion-art.png"));
+            apps.remove("pure");
+            apps.put(appKey, settings);
+            Field random = UCropDialog.class.getDeclaredField("TRIGGER_RANDOM");
+            random.setAccessible(true);
+            productionTrigger = (Random) random.get(null);
+        } else {
+            productionTrigger = null;
+        }
         if (stressPreview) {
             StringBuilder longCopy = new StringBuilder();
             for (int i = 0; i < 30; i++) longCopy.append("发现新歌、收藏歌单、播放本地音乐。");
@@ -124,17 +148,20 @@ public class PromotionDialogTest {
             settings.put("closeTime", 10);
         }
         String responseConfig = root.toString();
+        byte[] artwork = productionDraw ? testArtwork() : null;
         PromotionConfigStore configStore = resetConfigCache();
         AtomicInteger requests = new AtomicInteger();
         OkHttpClient previous = OkHttpClientStore.INSTANCE.getClient();
         // All responses stay local, including analytics. No production config or events are written.
         OkHttpClient localClient = new OkHttpClient.Builder().addInterceptor(chain -> {
-            boolean isConfig = chain.request().url().encodedPath().endsWith("config.json");
+            String path = chain.request().url().encodedPath();
+            boolean isConfig = path.endsWith("config.json");
             if (isConfig) requests.incrementAndGet();
+            ResponseBody body = artwork != null && (path.endsWith("promotion-icon.png") || path.endsWith("promotion-art.png"))
+                    ? ResponseBody.create(artwork, MediaType.get("image/png"))
+                    : ResponseBody.create(isConfig ? responseConfig : "{\"ok\":true,\"inserted\":false}", MediaType.get("application/json"));
             return new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
-                        .code(200).message("local preview")
-                        .body(ResponseBody.create(isConfig ? responseConfig : "{\"ok\":true,\"inserted\":false}",
-                                MediaType.get("application/json"))).build();
+                        .code(200).message("local preview").body(body).build();
         }).build();
         OkHttpClientStore.INSTANCE.setClient(localClient);
         Field singleton = PromotionAnalytics.class.getDeclaredField("instance");
@@ -159,10 +186,19 @@ public class PromotionDialogTest {
             while (!ready.get() && SystemClock.uptimeMillis() < deadline) {
                 scenario.onActivity(activity -> {
                     if (activity.hasWindowFocus()
-                            && configStore.current(PromotionSource.PURE, PromotionHostActivity.previewLocale) != null) {
+                            && configStore.current(appKey, PromotionHostActivity.previewLocale) != null) {
                         ready.set(true);
-                        if (productionDraw) UCropDialog.show(activity);
-                        else UCropDialog.showPreview(activity);
+                        if (productionTrigger != null) {
+                            UCropDialog.showIfEligible(activity, "pure");
+                            assertNull("Production must respect the configured host channel", dialog(activity));
+                            productionTrigger.setSeed(1L); // First nextInt(10) is 5.
+                            UCropDialog.show(activity);
+                            assertNull("Missing the trigger draw must leave the dialog closed", dialog(activity));
+                            productionTrigger.setSeed(0L); // First nextInt(10) is 0.
+                            UCropDialog.show(activity);
+                        } else {
+                            UCropDialog.showPreview(activity);
+                        }
                         shown.set(dialog(activity));
                     }
                 });
@@ -207,6 +243,21 @@ public class PromotionDialogTest {
                 scenario.onActivity(activity -> assertEquals(englishPreview ? "Maybe later" : "下次再说", ((TextView) shown.get()
                         .findViewById(R.id.ucrop_promotion_cancel)).getText().toString()));
             }
+            if (productionDraw) {
+                scenario.onActivity(activity -> {
+                    Dialog dialog = shown.get();
+                    assertEquals("Study Notes", ((TextView) dialog.findViewById(R.id.ucrop_promotion_app_name)).getText().toString());
+                    Object session = activity.getWindow().getDecorView().getTag(R.id.ucrop_promotion_session);
+                    Uri link = (Uri) sessionField(session, "mPlayUri");
+                    assertEquals("com.example.notes", link.getQueryParameter("id"));
+                    assertNotNull(link.getQueryParameter("referrer"));
+                    for (int id : new int[]{R.id.ucrop_promotion_icon, R.id.ucrop_promotion_art}) {
+                        ImageView image = dialog.findViewById(id);
+                        assertTrue("Expected downloaded artwork for " + id, image.getDrawable() instanceof BitmapDrawable);
+                        assertEquals(Color.MAGENTA, ((BitmapDrawable) image.getDrawable()).getBitmap().getPixel(0, 0));
+                    }
+                });
+            }
             if (!appcompat) {
                 try (java.io.FileOutputStream output = new java.io.FileOutputStream(new java.io.File(
                         InstrumentationRegistry.getInstrumentation().getTargetContext().getFilesDir(),
@@ -219,13 +270,14 @@ public class PromotionDialogTest {
             scenario.onActivity(activity -> assertFalse(shown.get().isShowing()));
             scenario.moveToState(Lifecycle.State.RESUMED);
             scenario.onActivity(activity -> assertNull(dialog(activity)));
-            if (productionDraw) {
+            if (productionTrigger != null) {
                 scenario.recreate();
                 AtomicBoolean called = new AtomicBoolean();
                 long focusDeadline = SystemClock.uptimeMillis() + 5000;
                 while (!called.get() && SystemClock.uptimeMillis() < focusDeadline) {
                     scenario.onActivity(activity -> {
                         if (!activity.hasWindowFocus()) return;
+                        productionTrigger.setSeed(0L);
                         UCropDialog.show(activity);
                         assertNull(dialog(activity));
                         called.set(true);
@@ -239,6 +291,18 @@ public class PromotionDialogTest {
             singleton.set(null, previousAnalytics);
             localAnalytics.close();
             OkHttpClientStore.INSTANCE.setClient(previous);
+        }
+    }
+
+    private static byte[] testArtwork() {
+        Bitmap bitmap = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888);
+        try {
+            bitmap.eraseColor(Color.MAGENTA);
+            java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
+            assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output));
+            return output.toByteArray();
+        } finally {
+            bitmap.recycle();
         }
     }
 

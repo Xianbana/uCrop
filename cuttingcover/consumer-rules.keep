@@ -1,0 +1,15 @@
+# 保留 SDK 对外 API，避免宿主通过 Java、Kotlin 或反射接入时被 R8 改写。
+-keep public class com.cut.cover.CutCoverSdk {
+    public *;
+}
+-keep public class com.cut.cover.InitializationResult {
+    public *;
+}
+
+# Activity 由 Manifest 启动，显式保留以兼容不同版本的构建工具链。
+-keep class com.cut.cover.CutActivity {
+    public <init>();
+}
+
+# 布局类型会通过 Intent 中的枚举名称恢复。
+-keep enum com.cut.cover.PromotionLayout { *; }

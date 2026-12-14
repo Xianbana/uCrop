@@ -1,0 +1,9 @@
+<resources>
+    <string name="cut_cover_install">安装</string>
+    <string name="cut_cover_close">关闭广告</string>
+    <string name="cut_cover_app_icon">%1$s 应用图标</string>
+    <string name="cut_cover_app_icon_placeholder">应用图标</string>
+    <string name="cut_cover_no_app_store">未找到可打开的应用商店或浏览器</string>
+    <string name="cut_cover_top_creative">游戏宣传素材，点击下载</string>
+    <string name="cut_cover_bottom_creative">游戏画面素材，点击下载</string>
+</resources>
