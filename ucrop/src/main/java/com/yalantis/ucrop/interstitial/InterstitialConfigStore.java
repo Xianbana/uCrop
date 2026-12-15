@@ -33,6 +33,9 @@ final class InterstitialConfigStore {
             "cnyjQgN17UBR9FasPpSWZGcvfCWnvEG5RblGqPi0NJMvO+VQE32mDhG0AbNz0ZBzMH8yOaK7FrkEswW+o+05lHNv+VgDIKw=";
     static final HttpUrl ROOT = HttpUrl.get(StringCrypt.StringDec(CONFIG_ADDRESS)).resolve(".");
     private static final int MAX_CONFIG_BYTES = 64 * 1024;
+    private static final int MAX_RESPONSE_BYTES = InterstitialConfigCipher.PREFIX.length()
+            + 4 * ((MAX_CONFIG_BYTES + InterstitialConfigCipher.NONCE_BYTES + InterstitialConfigCipher.TAG_BYTES + 2) / 3)
+            + 2; // Allow a trailing newline.
     private static final int CONFIG_TIMEOUT_SECONDS = 8;
 
     private final Executor executor;
@@ -45,10 +48,6 @@ final class InterstitialConfigStore {
     InterstitialConfigStore(Executor executor, long retryDelayMs) {
         this.executor = executor;
         this.retryDelayMs = retryDelayMs;
-    }
-
-    void refresh(Locale locale) {
-        refresh(locale, null);
     }
 
     synchronized void refresh(Locale locale, @Nullable Context app) {
@@ -66,13 +65,6 @@ final class InterstitialConfigStore {
             loading = false;
             Log.d(InterstitialController.TAG, "Could not schedule interstitial config refresh", error);
         }
-    }
-
-    @Nullable
-    InterstitialConfig current(String appKey, Locale locale) {
-        Snapshot current = snapshot;
-        return current != null && current.locale.equals(locale)
-                ? current.configs.get(appKey) : null;
     }
 
     @Nullable
@@ -116,12 +108,14 @@ final class InterstitialConfigStore {
     }
 
     // Materialize just this host in the existing inline format, before locale selection.
-    String fetchForHost(@Nullable Context app) throws IOException {
-        String json = fetch(ROOT.resolve("config.json"));
+    private String fetchForHost(@Nullable Context app) throws IOException {
+        String json = fetch(ROOT.resolve("config.txt"));
         try {
             JSONObject root = new JSONObject(json);
-            if (!root.has("defaults") && !root.has("versions")) return json;
             if (!root.getBoolean("showStatus")) return json;
+            if (!root.has("defaults") && !root.has("versions")) {
+                throw new IOException("Missing interstitial rule metadata");
+            }
             JSONObject apps = root.getJSONObject("apps");
             String host = app == null ? "" : app.getPackageName();
             String key = null;
@@ -134,7 +128,6 @@ final class InterstitialConfigStore {
                 if (key != null) throw new IOException("Ambiguous interstitial host");
                 key = candidate;
             }
-            if (key == null && "com.yalantis.ucrop.sample".equals(host)) key = "pure";
             JSONObject selected = key == null ? null : apps.optJSONObject(key);
             root.put("apps", new JSONObject());
             if (selected == null || !selected.optBoolean("showStatus")) return root.toString();
@@ -142,22 +135,22 @@ final class InterstitialConfigStore {
             for (String field : new String[]{"probability", "triggerProbability", "dailyLimit", "closeTime", "showTime"}) {
                 if (defaults != null && !selected.has(field)) selected.put(field, defaults.opt(field));
             }
-            String id = selected.getString("targetApp");
-            if (!id.matches("[A-Za-z0-9_-]{1,80}")) throw new IOException("Invalid target ID");
+            Object targetId = selected.opt("targetApp");
+            if (!(targetId instanceof String) || !((String) targetId).matches("[A-Za-z0-9_-]{1,80}")) {
+                throw new IOException("Invalid target ID");
+            }
+            String id = (String) targetId;
             JSONObject versions = root.optJSONObject("versions");
             JSONObject version = versions == null ? null : versions.optJSONObject(id);
-            HttpUrl copyUrl = asset("content/" + id + ".json", version, "content");
+            HttpUrl copyUrl = asset("content/" + id + ".txt", version, "content");
             JSONObject copy = new JSONObject(fetch(copyUrl));
-            // Published copy files predate the optional store identity fields.
-            String name = copy.optString("appName", "").trim();
-            String pkg = copy.optString("packageName", "").trim();
-            if ("dora".equals(id)) {
-                if (name.isEmpty()) name = "DoraMusic";
-                if (pkg.isEmpty()) pkg = InterstitialProtocol.DEFAULT_TARGET_PACKAGE;
-            } else if ("tetris".equals(id)) {
-                if (name.isEmpty()) name = "Brick Game - Childhood Memory";
-                if (pkg.isEmpty()) pkg = "com.xianban.tetris";
+            Object nameValue = copy.opt("appName");
+            Object packageValue = copy.opt("packageName");
+            if (!(nameValue instanceof String) || !(packageValue instanceof String)) {
+                throw new IOException("Invalid target metadata for " + id);
             }
+            String name = ((String) nameValue).trim();
+            String pkg = ((String) packageValue).trim();
             if (name.isEmpty() || pkg.isEmpty()) throw new IOException("Missing target metadata for " + id);
             JSONObject target = new JSONObject().put("appName", name).put("packageName", pkg)
                     .put("iconUrl", asset("icon/" + id + "/icon.png", version, "image").toString())
@@ -178,7 +171,7 @@ final class InterstitialConfigStore {
 
     private String fetch(HttpUrl url) throws IOException {
         Request request = new Request.Builder().url(url)
-                .header("Accept", "application/json")
+                .header("Accept", "text/plain")
                 .cacheControl(CacheControl.FORCE_NETWORK).build();
         Call call = OkHttpClientStore.INSTANCE.getClient().newBuilder().followSslRedirects(false).build()
                 .newCall(request);
@@ -186,13 +179,13 @@ final class InterstitialConfigStore {
         try (Response response = call.execute()) {
             ResponseBody body = response.body();
             if (!response.isSuccessful() || !response.request().url().isHttps()
-                    || body == null || body.contentLength() > MAX_CONFIG_BYTES) {
+                    || body == null || body.contentLength() > MAX_RESPONSE_BYTES) {
                 throw new IOException("Invalid interstitial config response (HTTP " + response.code() + ")");
             }
             // Limit the decoded response when its length is unknown or compressed.
-            try (ResponseBody limited = response.peekBody(MAX_CONFIG_BYTES + 1L)) {
-                if (limited.contentLength() > MAX_CONFIG_BYTES) throw new IOException("Interstitial config too large");
-                return limited.string();
+            try (ResponseBody limited = response.peekBody(MAX_RESPONSE_BYTES + 1L)) {
+                if (limited.contentLength() > MAX_RESPONSE_BYTES) throw new IOException("Interstitial config too large");
+                return InterstitialConfigCipher.open(limited.string(), MAX_CONFIG_BYTES);
             }
         }
     }

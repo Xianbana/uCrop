@@ -1,7 +1,6 @@
 package com.yalantis.ucrop.interstitial;
 
 import com.yalantis.ucrop.R;
-import com.yalantis.ucrop.BuildConfig;
 
 import android.app.Activity;
 import android.app.Application;
@@ -32,10 +31,7 @@ import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.LifecycleOwner;
 
 import java.io.File;
-import java.io.IOException;
-import java.io.InputStreamReader;
 import java.lang.ref.WeakReference;
-import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.Random;
 import java.util.TimeZone;
@@ -47,7 +43,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class InterstitialController {
 
     static final String TAG = "InterstitialController";
-    private static final String DEFAULT_PREVIEW_KEY = "pure";
     private static final InterstitialConfigStore CONFIG = new InterstitialConfigStore(
             Executors.newSingleThreadExecutor(), TimeUnit.SECONDS.toMillis(30));
     private static final Random TRIGGER_RANDOM = new Random();
@@ -100,7 +95,7 @@ public final class InterstitialController {
     /** Shows an interstitial using the preloaded config. Call when the host window is in focus. */
     @MainThread
     public static void show(@NonNull ComponentActivity activity) {
-        showSafely(activity, null, false);
+        showSafely(activity, null);
     }
 
     /** One-line production entry point for the configured host applications. */
@@ -109,56 +104,12 @@ public final class InterstitialController {
         show(activity);
     }
 
-    /** Preview with test attribution. The sample app can use the default preview key. */
-    @MainThread
-    public static void showPreview(@NonNull ComponentActivity activity) {
-        showSafely(activity, null, true);
-    }
-
     /**
      * Shows an interstitial for the matching host key using the preloaded config.
      */
     @MainThread
     public static void showIfEligible(@NonNull ComponentActivity activity, @NonNull String appKey) {
-        showSafely(activity, appKey, false);
-    }
-
-    /**
-     * Previews the remote copy without sampling a positive probability. Other display rules still apply.
-     */
-    @MainThread
-    public static void showPreview(@NonNull ComponentActivity activity, @NonNull String appKey) {
-        showSafely(activity, appKey, true);
-    }
-
-    /** Shows a bundled layout preview in debug builds, without a campaign or analytics. */
-    @MainThread
-    public static void showLocalPreview(@NonNull ComponentActivity activity, @NonNull String configAsset) {
-        showLocalPreview(activity, configAsset, false);
-    }
-
-    /** Downloads and previews the video interstitial in debug builds, without a campaign or analytics. */
-    @MainThread
-    public static void showLocalVideoPreview(@NonNull ComponentActivity activity, @NonNull String configAsset) {
-        showLocalPreview(activity, configAsset, true);
-    }
-
-    private static void showLocalPreview(ComponentActivity activity, String configAsset, boolean video) {
-        if (!BuildConfig.DEBUG || !canRequestDialog(activity)) return;
-        try (InputStreamReader reader = new InputStreamReader(activity.getAssets().open(configAsset),
-                StandardCharsets.UTF_8)) {
-            InterstitialConfig config = InterstitialConfig.read(reader, localeOf(activity)).get(DEFAULT_PREVIEW_KEY);
-            if (config == null) {
-                Log.w(TAG, "No valid pure interstitial in local preview config");
-                return;
-            }
-            Session session = readySession(activity);
-            if (session == null) return;
-            if (video) session.previewVideo(config);
-            else session.showInterstitial(config, null, null, null);
-        } catch (IOException | RuntimeException | LinkageError | OutOfMemoryError | StackOverflowError error) {
-            Log.w(TAG, "Could not show local interstitial preview", error);
-        }
+        showSafely(activity, appKey);
     }
 
     /**
@@ -182,7 +133,7 @@ public final class InterstitialController {
     @MainThread
     public static boolean canShow(@NonNull ComponentActivity activity) {
         try {
-            InterstitialConfig config = eligibleConfig(activity, null, false);
+            InterstitialConfig config = eligibleConfig(activity, null);
             if (config == null) return false;
             Session session = readySession(activity);
             return session != null && session.canShow(config);
@@ -192,12 +143,12 @@ public final class InterstitialController {
         }
     }
 
-    private static void showSafely(ComponentActivity activity, @Nullable String appKey, boolean preview) {
+    private static void showSafely(ComponentActivity activity, @Nullable String appKey) {
         try {
-            InterstitialConfig config = eligibleConfig(activity, appKey, preview);
+            InterstitialConfig config = eligibleConfig(activity, appKey);
             if (config == null) return;
             Session session = readySession(activity);
-            if (session != null) session.show(preview, config);
+            if (session != null) session.show(config);
         }
         catch (RuntimeException | LinkageError | OutOfMemoryError error) {
             Log.w(TAG, "Interstitial skipped", error);
@@ -205,18 +156,16 @@ public final class InterstitialController {
     }
 
     @Nullable
-    private static InterstitialConfig eligibleConfig(ComponentActivity activity, @Nullable String appKey, boolean preview) {
+    private static InterstitialConfig eligibleConfig(ComponentActivity activity, @Nullable String appKey) {
         if (!canRequestDialog(activity) || isMainlandTimeZoneBlocked()) return null;
         Locale locale = localeOf(activity);
         String packageName = activity.getApplicationContext().getPackageName();
-        InterstitialConfig config = preview && appKey != null ? CONFIG.current(appKey, locale)
-                : CONFIG.currentForHost(packageName, locale);
-        if (preview && appKey == null && config == null) config = CONFIG.current(DEFAULT_PREVIEW_KEY, locale);
+        InterstitialConfig config = CONFIG.currentForHost(packageName, locale);
         if (config == null) {
             if (sObservingActivities) preload(activity);
             return null;
         }
-        if (!preview && appKey != null && !appKey.equals(config.appKey)) return null;
+        if (appKey != null && !appKey.equals(config.appKey)) return null;
         return config.schedule.contains(System.currentTimeMillis()) ? config : null;
     }
 
@@ -287,7 +236,7 @@ public final class InterstitialController {
         private Uri mPlayUri;
         private InterstitialPopupEvents mPopupEvents;
         private long mLastClickAt;
-        private boolean mPreparingVideoPreview;
+        private boolean mAutoOpenPending;
         private boolean mPreparingImages;
         private Selection mSelection;
 
@@ -316,7 +265,7 @@ public final class InterstitialController {
         }
 
         private boolean canShow(InterstitialConfig config) {
-            if (mDialog != null || mPreparingImages || mPreparingVideoPreview) return false;
+            if (mDialog != null || mPreparingImages) return false;
             Selection selection = select(config, InterstitialAnalytics.currentUserId(mActivity));
             if (selection == null) return false;
             if (selection.video == null && selection.images == null) {
@@ -333,54 +282,25 @@ public final class InterstitialController {
             return true;
         }
 
-        private void show(boolean preview, InterstitialConfig config) {
-            if (mDialog != null || mPreparingImages || mPreparingVideoPreview) return;
+        private void show(InterstitialConfig config) {
+            if (mDialog != null || mPreparingImages) return;
             String userId = InterstitialAnalytics.currentUserId(mActivity);
-            Selection selected = preview ? null : select(config, userId);
-            boolean checked = selected != null && selected == mSelection;
+            Selection selected = select(config, userId);
+            boolean checked = selected == mSelection;
             mSelection = null;
-            if (!preview && selected == null) return;
-            if (mPage == null || mPage.test != preview || !mPage.appKey.equals(config.appKey)
+            if (selected == null) return;
+            if (mPage == null || !mPage.appKey.equals(config.appKey)
                     || !mPage.inviteCode.equals(config.inviteCode)
                     || !mPage.userId.equals(userId)) {
-                mPage = InterstitialAnalytics.get(mActivity).startPage(config, preview);
+                mPage = InterstitialAnalytics.get(mActivity).startPage(config);
             }
             if (userId.equals(mPage.userId)) {
                 if (checked) {
                     display(config, selected.draw, mPage, selected.video, selected.images);
-                } else if (selected != null) {
-                    showInterstitial(config, selected.draw, mPage, selected.video);
                 } else {
-                    showInterstitial(config, null, mPage, null);
+                    showInterstitial(config, selected.draw, mPage, selected.video);
                 }
             }
-        }
-
-        private void previewVideo(InterstitialConfig config) {
-            if (mDialog != null || mPreparingImages || mPreparingVideoPreview) return;
-            File video = InterstitialVideoCache.current(mActivity, config.videoName);
-            if (video != null) {
-                showInterstitial(config, null, null, video);
-                return;
-            }
-            mPreparingVideoPreview = true;
-            Toast.makeText(mActivity, R.string.ucrop_interstitial_video_loading, Toast.LENGTH_SHORT).show();
-            WeakReference<Session> reference = new WeakReference<>(this);
-            InterstitialVideoCache.prepare(mActivity, config.videoName, file -> {
-                Session session = reference.get();
-                if (session != null) session.completeVideoPreview(config, file);
-            });
-        }
-
-        private void completeVideoPreview(InterstitialConfig config, @Nullable File video) {
-            mPreparingVideoPreview = false;
-            if (mDecor.getTag(R.id.ucrop_interstitial_session) != this
-                    || !isResumed() || !mActivity.hasWindowFocus()) return;
-            if (video == null) {
-                Toast.makeText(mActivity, R.string.ucrop_interstitial_video_unavailable, Toast.LENGTH_SHORT).show();
-                return;
-            }
-            showInterstitial(config, null, null, video);
         }
 
         @Override
@@ -444,9 +364,9 @@ public final class InterstitialController {
             return dismiss;
         }
 
-        private void showInterstitial(InterstitialConfig config, @Nullable InterstitialDailyDraw draw,
-                                   @Nullable InterstitialAnalytics.Page page, @Nullable File video) {
-            if (mDialog != null || mPreparingImages || mPreparingVideoPreview) return;
+        private void showInterstitial(InterstitialConfig config, InterstitialDailyDraw draw,
+                                   InterstitialAnalytics.Page page, @Nullable File video) {
+            if (mDialog != null || mPreparingImages) return;
             if (video != null) {
                 display(config, draw, page, video, null);
                 return;
@@ -459,13 +379,13 @@ public final class InterstitialController {
                 session.mPreparingImages = false;
                 if (images == null || session.mDecor.getTag(R.id.ucrop_interstitial_session) != session
                         || !session.isResumed() || !session.mActivity.hasWindowFocus()) return;
-                if (page != null && !page.userId.equals(InterstitialAnalytics.currentUserId(session.mActivity))) return;
+                if (!page.userId.equals(InterstitialAnalytics.currentUserId(session.mActivity))) return;
                 session.display(config, draw, page, null, images);
             });
         }
 
-        private void display(InterstitialConfig config, @Nullable InterstitialDailyDraw draw,
-                             @Nullable InterstitialAnalytics.Page page, @Nullable File video,
+        private void display(InterstitialConfig config, InterstitialDailyDraw draw,
+                             InterstitialAnalytics.Page page, @Nullable File video,
                              @Nullable InterstitialImages.Artwork images) {
             if (mDialog != null || !isResumed() || !mDecor.isAttachedToWindow()) return;
             boolean claimed = false;
@@ -479,26 +399,21 @@ public final class InterstitialController {
                 TextView dismiss = null;
                 if (dialog instanceof InterstitialVideoDialog) {
                     ((InterstitialVideoDialog) dialog).bind(config, video, this::openPlayStore,
-                            this::dismissDialog, () -> videoFailed(dialog, page == null));
+                            this::dismissDialog, () -> videoFailed(dialog),
+                            () -> maybeAutoOpen(dialog));
                 } else {
                     dismiss = bindSheet(dialog, config, images);
                 }
-                InterstitialPopupEvents events = null;
-                if (page != null) {
-                    if (!isWithinDisplaySchedule(config, System.currentTimeMillis())) { dismissDialog(); return; }
-                    String impression = UUID.randomUUID().toString();
-                    boolean isVideo = dialog instanceof InterstitialVideoDialog;
-                    events = new InterstitialPopupEvents(name ->
-                            trackSafely(page, name, impression, isVideo));
-                    mPlayUri = Uri.parse(InterstitialProtocol.buildLink(config.targetPackage, page.inviteCode, page.userId,
-                            impression, config.contentId, config.locale, page.test));
-                    watchClock();
-                } else {
-                    mPlayUri = Uri.parse(InterstitialProtocol.listing(config.targetPackage).toString());
-                }
-                final InterstitialPopupEvents popupEvents = events;
+                if (!isWithinDisplaySchedule(config, System.currentTimeMillis())) { dismissDialog(); return; }
+                String impression = UUID.randomUUID().toString();
+                boolean isVideo = video != null;
+                InterstitialPopupEvents popupEvents = new InterstitialPopupEvents(name ->
+                        trackSafely(page, name, impression, isVideo));
+                mPlayUri = Uri.parse(InterstitialProtocol.buildLink(config.targetPackage, page.inviteCode, page.userId,
+                        impression, config.contentId, config.locale));
+                watchClock();
                 dialog.setOnDismissListener(ignored -> {
-                    if (popupEvents != null) popupEvents.dismissed();
+                    popupEvents.dismissed();
                     mHandler.removeCallbacksAndMessages(dialog);
                     if (mDialog == dialog) {
                         stopWatchingClock();
@@ -511,23 +426,22 @@ public final class InterstitialController {
                 mConfig = config;
                 mPopupEvents = popupEvents;
                 mLastClickAt = 0;
-                if (draw != null) {
-                    claimed = draw.claim(System.currentTimeMillis());
-                    if (!claimed) { dismissDialog(); return; }
-                }
+                mAutoOpenPending = config.autoOpen;
+                claimed = draw.claim(System.currentTimeMillis());
+                if (!claimed) { dismissDialog(); return; }
                 if (!isResumed() || !mActivity.hasWindowFocus()
-                        || (page != null && !isWithinDisplaySchedule(config, System.currentTimeMillis()))) {
+                        || !isWithinDisplaySchedule(config, System.currentTimeMillis())) {
                     dismissDialog();
                     return;
                 }
                 dialog.show();
                 if (!dialog.isShowing()) { dismissDialog(); return; }
-                if (page != null) checkDisplaySchedule();
+                checkDisplaySchedule();
                 if (mDialog != dialog) return;
                 shown = true;
                 long shownAt = SystemClock.uptimeMillis();
-                if (popupEvents != null) popupEvents.shown();
-                if (dismiss != null && config.closeSeconds > 0) {
+                popupEvents.shown();
+                if (dismiss != null) {
                     updateDismissLock(dialog, dismiss, shownAt + TimeUnit.SECONDS.toMillis(config.closeSeconds));
                 }
             } catch (RuntimeException | LinkageError | OutOfMemoryError error) {
@@ -535,7 +449,7 @@ public final class InterstitialController {
                 dismissDialog();
                 Log.w(TAG, "Could not show interstitial", error);
             } finally {
-                if (draw != null && claimed && !shown) {
+                if (claimed && !shown) {
                     try { draw.release(); }
                     catch (RuntimeException | LinkageError error) {
                         Log.d(TAG, "Could not release interstitial display", error);
@@ -544,13 +458,10 @@ public final class InterstitialController {
             }
         }
 
-        private void videoFailed(Dialog dialog, boolean localPreview) {
+        private void videoFailed(Dialog dialog) {
             if (mDialog != dialog) return;
             if (mPopupEvents != null) mPopupEvents.suppressClose();
             dismissDialog();
-            if (localPreview) {
-                Toast.makeText(mActivity, R.string.ucrop_interstitial_video_unavailable, Toast.LENGTH_SHORT).show();
-            }
         }
 
         private void watchClock() {
@@ -596,6 +507,7 @@ public final class InterstitialController {
             if (remaining <= 0) {
                 applyCopy(dialog, R.id.ucrop_interstitial_cancel, mConfig, "cancel");
                 dismiss.setEnabled(true);
+                maybeAutoOpen(dialog);
                 return;
             }
             long seconds = (remaining + 999) / 1000;
@@ -612,7 +524,19 @@ public final class InterstitialController {
         }
 
         private void openPlayStore() {
-            try { openPlayStoreSafely(); }
+            openPlayStore(true);
+        }
+
+        private void maybeAutoOpen(Dialog dialog) {
+            if (mDialog != dialog || !mAutoOpenPending) return;
+            mAutoOpenPending = false;
+            if (!dialog.isShowing() || !isResumed() || mLastClickAt != 0
+                    || !isWithinDisplaySchedule(mConfig, System.currentTimeMillis())) return;
+            if (mConfig.selectAutoOpen(TRIGGER_RANDOM)) openPlayStore(false);
+        }
+
+        private void openPlayStore(boolean manual) {
+            try { openPlayStoreSafely(manual); }
             catch (RuntimeException | LinkageError error) {
                 if (mPopupEvents != null) mPopupEvents.suppressClose();
                 dismissDialog();
@@ -620,23 +544,25 @@ public final class InterstitialController {
             }
         }
 
-        private void openPlayStoreSafely() {
+        private void openPlayStoreSafely(boolean manual) {
             if (mDialog == null || mPlayUri == null || !isResumed()) {
                 return;
             }
-            long now = SystemClock.uptimeMillis();
-            if (mLastClickAt != 0 && now - mLastClickAt < 800) return;
-            mLastClickAt = now;
+            if (manual) {
+                long now = SystemClock.uptimeMillis();
+                if (mLastClickAt != 0 && now - mLastClickAt < 800) return;
+                mLastClickAt = now;
+            }
             InterstitialPopupEvents events = mPopupEvents;
             if (events != null) {
-                events.clicked();
+                if (manual) events.clicked();
                 events.suppressClose();
             }
             if (openPlayLink(InterstitialProtocol.PLAY_PACKAGE) || openPlayLink(null)) {
                 dismissDialog();
             } else {
                 if (events != null) events.allowUserClose();
-                Toast.makeText(mActivity, mConfig.ui.get("storeUnavailable"), Toast.LENGTH_SHORT).show();
+                if (manual) Toast.makeText(mActivity, mConfig.ui.get("storeUnavailable"), Toast.LENGTH_SHORT).show();
             }
         }
 

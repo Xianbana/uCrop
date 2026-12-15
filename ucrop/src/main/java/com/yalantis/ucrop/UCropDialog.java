@@ -43,38 +43,12 @@ public final class UCropDialog {
         InterstitialController.showIfEligible(activity);
     }
 
-    /** Preview with test attribution. The sample app can use the default preview key. */
-    @MainThread
-    public static void showPreview(@NonNull ComponentActivity activity) {
-        InterstitialController.showPreview(activity);
-    }
-
     /**
      * Shows an interstitial for the matching host key using the preloaded config.
      */
     @MainThread
     public static void showIfEligible(@NonNull ComponentActivity activity, @NonNull String appKey) {
         InterstitialController.showIfEligible(activity, appKey);
-    }
-
-    /**
-     * Previews the remote copy without sampling a positive probability. Other display rules still apply.
-     */
-    @MainThread
-    public static void showPreview(@NonNull ComponentActivity activity, @NonNull String appKey) {
-        InterstitialController.showPreview(activity, appKey);
-    }
-
-    /** Shows a bundled layout preview in debug builds, without a campaign or analytics. */
-    @MainThread
-    public static void showLocalPreview(@NonNull ComponentActivity activity, @NonNull String configAsset) {
-        InterstitialController.showLocalPreview(activity, configAsset);
-    }
-
-    /** Downloads and previews the video interstitial in debug builds, without a campaign or analytics. */
-    @MainThread
-    public static void showLocalVideoPreview(@NonNull ComponentActivity activity, @NonNull String configAsset) {
-        InterstitialController.showLocalVideoPreview(activity, configAsset);
     }
 
     /**

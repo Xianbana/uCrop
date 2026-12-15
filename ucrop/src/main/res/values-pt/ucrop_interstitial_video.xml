@@ -4,6 +4,4 @@
     <string name="ucrop_interstitial_video_countdown">%1$d s</string>
     <string name="ucrop_interstitial_video_close">Fechar anúncio</string>
     <string name="ucrop_interstitial_video_open_link">Abrir link do anúncio</string>
-    <string name="ucrop_interstitial_video_loading">Baixando vídeo…</string>
-    <string name="ucrop_interstitial_video_unavailable">Não foi possível carregar o vídeo. Tente novamente.</string>
 </resources>

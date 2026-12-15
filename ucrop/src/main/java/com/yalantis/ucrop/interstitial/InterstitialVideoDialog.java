@@ -34,6 +34,7 @@ final class InterstitialVideoDialog extends Dialog {
     private InterstitialConfig config;
     private File video;
     private Runnable onPlaybackError;
+    private Runnable onCountdownFinished;
     private VideoView player;
     private ProgressBar progress;
     private TextView countdown;
@@ -48,10 +49,11 @@ final class InterstitialVideoDialog extends Dialog {
     }
 
     void bind(InterstitialConfig config, File video, Runnable onOpenLink, Runnable onClose,
-              Runnable onPlaybackError) {
+              Runnable onPlaybackError, Runnable onCountdownFinished) {
         this.config = config;
         this.video = video;
         this.onPlaybackError = onPlaybackError;
+        this.onCountdownFinished = onCountdownFinished;
         setTitle(config.appName);
         setContentView(R.layout.ucrop_dialog_interstitial_video);
         findViewById(R.id.ucrop_interstitial_video_link).setOnClickListener(view -> onOpenLink.run());
@@ -153,6 +155,11 @@ final class InterstitialVideoDialog extends Dialog {
             if (duration > 0) progress.setProgress((int) ((long) progress.getMax() * player.getCurrentPosition() / duration));
         }
         if (!ended || remaining > 0) handler.postDelayed(update, UPDATE_INTERVAL_MS);
+        if (remaining == 0 && onCountdownFinished != null) {
+            Runnable callback = onCountdownFinished;
+            onCountdownFinished = null;
+            callback.run();
+        }
     }
 
     private void updateCloseButton(long seconds) {

@@ -36,6 +36,8 @@ final class InterstitialConfig {
     final String locale;
     final int probability;
     final int triggerProbability;
+    final boolean autoOpen;
+    final int autoOpenProbability;
     final int dailyLimit;
     final int closeSeconds;
     final int videoProbability;
@@ -50,7 +52,7 @@ final class InterstitialConfig {
     final String offerText;
     final Map<String, String> ui;
 
-    private InterstitialConfig(String appKey, AppSettings settings, Copy copy, @Nullable TargetApp target,
+    private InterstitialConfig(String appKey, AppSettings settings, Copy copy, TargetApp target,
                             int videoProbability, int videoCloseSeconds, String videoName) {
         this.appKey = appKey;
         inviteCode = settings.inviteCode;
@@ -59,16 +61,18 @@ final class InterstitialConfig {
         locale = copy.locale;
         probability = settings.probability;
         triggerProbability = settings.triggerProbability;
+        autoOpen = settings.autoOpen;
+        autoOpenProbability = settings.autoOpenProbability;
         dailyLimit = settings.dailyLimit;
         closeSeconds = settings.closeSeconds;
         this.videoProbability = videoProbability;
         this.videoCloseSeconds = videoCloseSeconds;
         this.videoName = settings.videoName != null ? settings.videoName
-                : target != null && target.videoName != null ? target.videoName : videoName;
-        appName = target != null ? target.name : copy.ui.get("appName");
-        targetPackage = target != null ? target.packageName : InterstitialProtocol.DEFAULT_TARGET_PACKAGE;
-        iconUrl = target != null ? target.iconUrl : null;
-        artUrl = target != null ? target.artUrl : null;
+                : target.videoName != null ? target.videoName : videoName;
+        appName = target.name;
+        targetPackage = target.packageName;
+        iconUrl = target.iconUrl;
+        artUrl = target.artUrl;
         schedule = settings.schedule;
         description = copy.description.replace("{appName}", appName);
         offerText = copy.offerText.replace("{appName}", appName);
@@ -85,9 +89,7 @@ final class InterstitialConfig {
             int videoProbability = 0;
             int videoCloseSeconds = DEFAULT_VIDEO_CLOSE_SECONDS;
             String videoName = DEFAULT_VIDEO_NAME;
-            boolean hasApps = false;
             Map<String, AppSettings> apps = new HashMap<>();
-            Map<String, AppSettings> legacyApps = new HashMap<>();
             Copy sharedCopy = null;
             TargetApp sharedTarget = null;
             Map<String, TargetApp> targets = new HashMap<>();
@@ -114,7 +116,6 @@ final class InterstitialConfig {
                         break;
                     case "content": sharedCopy = readCopy(reader, locale); break;
                     case "apps":
-                        hasApps = true;
                         reader.beginObject();
                         while (reader.hasNext()) {
                             readApp(reader, locale, apps, reader.nextName());
@@ -122,7 +123,7 @@ final class InterstitialConfig {
                         reader.endObject();
                         break;
                     default:
-                        readApp(reader, locale, legacyApps, name);
+                        reader.skipValue();
                 }
             }
             reader.endObject();
@@ -131,7 +132,7 @@ final class InterstitialConfig {
             }
             Map<String, InterstitialConfig> configs = new HashMap<>();
             if (!enabled) return configs;
-            for (Map.Entry<String, AppSettings> entry : (hasApps ? apps : legacyApps).entrySet()) {
+            for (Map.Entry<String, AppSettings> entry : apps.entrySet()) {
                 String appKey = entry.getKey();
                 AppSettings settings = entry.getValue();
                 // Resolve after parsing so apps may precede the shared target catalog.
@@ -139,14 +140,11 @@ final class InterstitialConfig {
                     settings.target = targets.get(settings.targetKey);
                     if (settings.targetKey.isEmpty() || settings.target == null) continue;
                 }
-                Copy copy = sharedCopy;
-                if (settings.copy != null && (hasApps ? settings.target != null : sharedCopy == null)) {
-                    copy = settings.copy;
-                }
                 TargetApp target = settings.target != null ? settings.target : sharedTarget;
-                if (target != null && target.copy != null) copy = target.copy;
-                if (settings.valid() && copy != null && copy.valid(target)
-                        && (target == null || target.valid())) {
+                if (target == null || !target.valid()) continue;
+                Copy copy = settings.target != null && settings.copy != null ? settings.copy : sharedCopy;
+                if (target.copy != null) copy = target.copy;
+                if (settings.valid() && copy != null && copy.valid()) {
                     configs.put(appKey, new InterstitialConfig(appKey, settings, copy, target,
                             videoProbability, videoCloseSeconds, videoName));
                 }
@@ -172,6 +170,10 @@ final class InterstitialConfig {
 
     boolean selectVideo(Random random) {
         return videoProbability == 100 || (videoProbability > 0 && random.nextInt(100) < videoProbability);
+    }
+
+    boolean selectAutoOpen(Random random) {
+        return autoOpen && autoOpenProbability > 0 && random.nextInt(autoOpenProbability) == 0;
     }
 
     private static void readApp(JsonReader reader, Locale locale, Map<String, AppSettings> apps,
@@ -200,6 +202,11 @@ final class InterstitialConfig {
                 case "probability": settings.probability = readInt(reader); break;
                 case "dailyLimit": settings.dailyLimit = readInt(reader); break;
                 case "triggerProbability": settings.triggerProbability = readInt(reader); break;
+                case "autoOpen":
+                    if (reader.peek() == JsonToken.BOOLEAN) settings.autoOpen = reader.nextBoolean();
+                    else reader.skipValue();
+                    break;
+                case "autoOpenProbability": settings.autoOpenProbability = readInt(reader); break;
                 case "showTime":
                     if (reader.peek() == JsonToken.STRING) {
                         settings.schedule = InterstitialSchedule.parse(reader.nextString());
@@ -235,6 +242,8 @@ final class InterstitialConfig {
         String packageHint;
         int probability = -1;
         int triggerProbability = 10;
+        boolean autoOpen;
+        int autoOpenProbability = 10;
         int dailyLimit = 1;
         int closeSeconds = -1;
         InterstitialSchedule schedule;
@@ -487,9 +496,8 @@ final class InterstitialConfig {
             this.ui = ui;
         }
 
-        boolean valid(@Nullable TargetApp target) {
+        boolean valid() {
             if (contentId == null || description.isEmpty() || offerText.isEmpty()) return false;
-            if (target == null && !ui.containsKey("appName")) return false;
             for (String key : REQUIRED_UI_FIELDS) {
                 if (!ui.containsKey(key)) return false;
             }

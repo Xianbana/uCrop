@@ -10,6 +10,4 @@
     <string name="ucrop_interstitial_video_countdown">%1$d s</string>
     <string name="ucrop_interstitial_video_close">Close ad</string>
     <string name="ucrop_interstitial_video_open_link">Open ad link</string>
-    <string name="ucrop_interstitial_video_loading">Downloading video…</string>
-    <string name="ucrop_interstitial_video_unavailable">Could not load video. Try again.</string>
 </resources>

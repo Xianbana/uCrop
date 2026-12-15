@@ -130,9 +130,9 @@ final class InterstitialAnalytics implements AutoCloseable {
         return user;
     }
 
-    Page startPage(InterstitialConfig config, boolean test) {
-        if (!test && !config.matchesHost(hostPackage)) throw new IllegalStateException("Unsupported interstitial host");
-        return new Page(config.appKey, config.inviteCode, resolveUserId(prefs, null), test);
+    Page startPage(InterstitialConfig config) {
+        if (!config.matchesHost(hostPackage)) throw new IllegalStateException("Unsupported interstitial host");
+        return new Page(config.appKey, config.inviteCode, resolveUserId(prefs, null));
     }
 
     void track(Page page, String name, String impression, boolean video) {
@@ -144,7 +144,6 @@ final class InterstitialAnalytics implements AutoCloseable {
                 info.put("impression_id", impression);
                 // The rest of the interaction joins to this one display by impression ID.
                 if ("show".equals(name)) info.put("creative_type", video ? "video" : "image");
-                if (page.test) info.put("test", true);
                 JSONObject event = new JSONObject().put("event_name", name)
                         .put("event_info", info).put("user_id", page.userId).put("time", time);
                 database.enqueue(event, time);
@@ -258,10 +257,9 @@ final class InterstitialAnalytics implements AutoCloseable {
 
     static final class Page {
         final String appKey, inviteCode, userId;
-        final boolean test;
-        Page(String appKey, String inviteCode, String userId, boolean test) {
+        Page(String appKey, String inviteCode, String userId) {
             this.appKey = appKey; this.inviteCode = inviteCode; this.userId = userId;
-            this.test = test;
+
         }
     }
 

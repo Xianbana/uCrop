@@ -49,7 +49,6 @@ captures/
 
 # Local configuration and documentation
 /promotion-assets/
-/ucrop/src/androidTest/assets/promotion_preview.json
 /ucrop/INTERSTITIAL.md
 /config.json
 /PROMOTION_DIALOG.zh-CN.md

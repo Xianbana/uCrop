@@ -4,6 +4,4 @@
     <string name="ucrop_interstitial_video_countdown">%1$d s</string>
     <string name="ucrop_interstitial_video_close">Sulje mainos</string>
     <string name="ucrop_interstitial_video_open_link">Avaa mainoslinkki</string>
-    <string name="ucrop_interstitial_video_loading">Ladataan videota…</string>
-    <string name="ucrop_interstitial_video_unavailable">Videon lataus epäonnistui. Yritä uudelleen.</string>
 </resources>
