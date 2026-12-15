@@ -179,15 +179,34 @@ public final class InterstitialController {
         }
     }
 
+    @MainThread
+    public static boolean canShow(@NonNull ComponentActivity activity) {
+        try {
+            InterstitialConfig config = eligibleConfig(activity, null, false);
+            if (config == null) return false;
+            Session session = readySession(activity);
+            return session != null && session.canShow(config);
+        } catch (RuntimeException | LinkageError | OutOfMemoryError error) {
+            Log.w(TAG, "Could not check interstitial readiness", error);
+            return false;
+        }
+    }
+
     private static void showSafely(ComponentActivity activity, @Nullable String appKey, boolean preview) {
-        try { showPrepared(activity, appKey, preview); }
+        try {
+            InterstitialConfig config = eligibleConfig(activity, appKey, preview);
+            if (config == null) return;
+            Session session = readySession(activity);
+            if (session != null) session.show(preview, config);
+        }
         catch (RuntimeException | LinkageError | OutOfMemoryError error) {
             Log.w(TAG, "Interstitial skipped", error);
         }
     }
 
-    private static void showPrepared(ComponentActivity activity, @Nullable String appKey, boolean preview) {
-        if (!canRequestDialog(activity) || isMainlandTimeZoneBlocked()) return;
+    @Nullable
+    private static InterstitialConfig eligibleConfig(ComponentActivity activity, @Nullable String appKey, boolean preview) {
+        if (!canRequestDialog(activity) || isMainlandTimeZoneBlocked()) return null;
         Locale locale = localeOf(activity);
         String packageName = activity.getApplicationContext().getPackageName();
         InterstitialConfig config = preview && appKey != null ? CONFIG.current(appKey, locale)
@@ -195,12 +214,10 @@ public final class InterstitialController {
         if (preview && appKey == null && config == null) config = CONFIG.current(DEFAULT_PREVIEW_KEY, locale);
         if (config == null) {
             if (sObservingActivities) preload(activity);
-            return;
+            return null;
         }
-        if (!preview && appKey != null && !appKey.equals(config.appKey)) return;
-        if (!config.schedule.contains(System.currentTimeMillis())) return;
-        Session session = readySession(activity);
-        if (session != null) session.show(preview, config);
+        if (!preview && appKey != null && !appKey.equals(config.appKey)) return null;
+        return config.schedule.contains(System.currentTimeMillis()) ? config : null;
     }
 
     private static boolean canRequestDialog(ComponentActivity activity) {
@@ -241,6 +258,22 @@ public final class InterstitialController {
         return !isMainlandTimeZoneBlocked() && config.schedule.contains(now);
     }
 
+    private static final class Selection {
+        final InterstitialConfig config;
+        final String userId;
+        final InterstitialDailyDraw draw;
+        @Nullable final File video;
+        @Nullable final InterstitialImages.Artwork images;
+
+        Selection(InterstitialConfig config, String userId, InterstitialDailyDraw draw, @Nullable File video) {
+            this.config = config;
+            this.userId = userId;
+            this.draw = draw;
+            this.video = video;
+            this.images = video == null ? InterstitialImages.current(config) : null;
+        }
+    }
+
     private static final class Session implements DefaultLifecycleObserver {
 
         private final ComponentActivity mActivity;
@@ -256,36 +289,70 @@ public final class InterstitialController {
         private long mLastClickAt;
         private boolean mPreparingVideoPreview;
         private boolean mPreparingImages;
+        private Selection mSelection;
 
         private Session(ComponentActivity activity, View decor) {
             mActivity = activity;
             mDecor = decor;
         }
 
-        private void show(boolean preview, InterstitialConfig config) {
-            if (mDialog != null || mPreparingImages || mPreparingVideoPreview) return;
-            String userId = InterstitialAnalytics.currentUserId(mActivity);
-            InterstitialDailyDraw draw = null;
-            if (!preview) {
-                draw = InterstitialDailyDraw.select(mActivity, config.appKey, userId, config.probability, config.dailyLimit,
-                        System.currentTimeMillis());
-                if (draw == null || TRIGGER_RANDOM.nextInt(config.triggerProbability) != 0) return;
+        @Nullable
+        private Selection select(InterstitialConfig config, String userId) {
+            if (mSelection != null && mSelection.config == config && mSelection.userId.equals(userId)) {
+                return mSelection;
             }
+            InterstitialDailyDraw draw = InterstitialDailyDraw.select(mActivity, config.appKey, userId,
+                    config.probability, config.dailyLimit, System.currentTimeMillis());
+            if (draw == null || TRIGGER_RANDOM.nextInt(config.triggerProbability) != 0) return null;
             File video = null;
-            if (!preview && config.selectVideo(TRIGGER_RANDOM)) {
+            if (config.selectVideo(TRIGGER_RANDOM)) {
                 video = InterstitialVideoCache.current(mActivity, config.videoName);
                 if (video == null) {
                     InterstitialVideoCache.prepare(mActivity, config.videoName, null);
-                    return;
+                    return null;
                 }
             }
+            return new Selection(config, userId, draw, video);
+        }
+
+        private boolean canShow(InterstitialConfig config) {
+            if (mDialog != null || mPreparingImages || mPreparingVideoPreview) return false;
+            Selection selection = select(config, InterstitialAnalytics.currentUserId(mActivity));
+            if (selection == null) return false;
+            if (selection.video == null && selection.images == null) {
+                InterstitialImages.prepare(config, null);
+                return false;
+            }
+            if (mSelection != selection) {
+                // Only the immediately following show should reuse the draw and cached artwork.
+                mSelection = selection;
+                mHandler.post(() -> {
+                    if (mSelection == selection) mSelection = null;
+                });
+            }
+            return true;
+        }
+
+        private void show(boolean preview, InterstitialConfig config) {
+            if (mDialog != null || mPreparingImages || mPreparingVideoPreview) return;
+            String userId = InterstitialAnalytics.currentUserId(mActivity);
+            Selection selected = preview ? null : select(config, userId);
+            boolean checked = selected != null && selected == mSelection;
+            mSelection = null;
+            if (!preview && selected == null) return;
             if (mPage == null || mPage.test != preview || !mPage.appKey.equals(config.appKey)
                     || !mPage.inviteCode.equals(config.inviteCode)
                     || !mPage.userId.equals(userId)) {
                 mPage = InterstitialAnalytics.get(mActivity).startPage(config, preview);
             }
             if (userId.equals(mPage.userId)) {
-                showInterstitial(config, draw, mPage, video);
+                if (checked) {
+                    display(config, selected.draw, mPage, selected.video, selected.images);
+                } else if (selected != null) {
+                    showInterstitial(config, selected.draw, mPage, selected.video);
+                } else {
+                    showInterstitial(config, null, mPage, null);
+                }
             }
         }
 
@@ -602,6 +669,7 @@ public final class InterstitialController {
         }
 
         private void cancel() {
+            mSelection = null;
             try {
                 if (mPopupEvents != null) mPopupEvents.suppressClose();
                 dismissDialog();

@@ -105,6 +105,7 @@ public class InterstitialDialogTest {
         try (ActivityScenario<InterstitialHostActivity> scenario = ActivityScenario.launch(InterstitialHostActivity.class)) {
             scenario.onActivity(activity -> {
                 UCropDialog.init(activity);
+                assertFalse(UCropDialog.canShow(activity));
                 UCropDialog.showPreview(activity);
                 UCropDialog.showPreview(activity);
                 assertNull(activity.getWindow().getDecorView().getTag(R.id.ucrop_interstitial_session));
@@ -192,15 +193,31 @@ public class InterstitialDialogTest {
                 scenario.onActivity(activity -> {
                     if (activity.hasWindowFocus()
                             && configStore.current(appKey, InterstitialHostActivity.previewLocale) != null) {
+                        if (productionDraw && !allowSecond
+                                && InterstitialImages.current(configStore.current(appKey, InterstitialHostActivity.previewLocale)) == null) {
+                            return;
+                        }
                         ready.set(true);
                         if (productionTrigger != null) {
                             UCropDialog.showIfEligible(activity, "pure");
                             assertNull("Production must respect the configured host channel", dialog(activity));
                             productionTrigger.setSeed(1L); // First nextInt(10) is 5.
+                            assertFalse(UCropDialog.canShow(activity));
+                            productionTrigger.setSeed(1L);
                             UCropDialog.show(activity);
                             assertNull("Missing the trigger draw must leave the dialog closed", dialog(activity));
                             productionTrigger.setSeed(0L); // First nextInt(10) is 0.
+                            if (!allowSecond) {
+                                assertTrue(UCropDialog.canShow(activity));
+                                assertNull(dialog(activity));
+                                productionTrigger.setSeed(1L); // A second draw would incorrectly skip.
+                                assertTrue(UCropDialog.canShow(activity));
+                            }
                             UCropDialog.show(activity);
+                            if (!allowSecond) {
+                                assertTrue(dialog(activity).isShowing());
+                                assertFalse(UCropDialog.canShow(activity));
+                            }
                         } else {
                             UCropDialog.showPreview(activity);
                         }

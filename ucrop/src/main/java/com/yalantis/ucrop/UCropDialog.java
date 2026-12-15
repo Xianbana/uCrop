@@ -21,6 +21,16 @@ public final class UCropDialog {
         InterstitialController.init(context, userId);
     }
 
+    /**
+     * Checks eligibility and media readiness without showing a dialog or consuming a daily slot.
+     * Call show(activity) immediately on the same main-thread turn to reuse the selection.
+     * A true result is a readiness check, not a guarantee that the window will open.
+     */
+    @MainThread
+    public static boolean canShow(@NonNull ComponentActivity activity) {
+        return InterstitialController.canShow(activity);
+    }
+
     /** Shows an interstitial using the preloaded config. Call when the host window is in focus. */
     @MainThread
     public static void show(@NonNull ComponentActivity activity) {

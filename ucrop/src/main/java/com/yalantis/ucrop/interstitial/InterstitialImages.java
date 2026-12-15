@@ -53,6 +53,12 @@ final class InterstitialImages {
 
     private InterstitialImages() { }
 
+    @Nullable
+    static Artwork current(InterstitialConfig config) {
+        if (config.iconUrl == null || config.artUrl == null) return null;
+        return CACHE.get(config.iconUrl + "\n" + config.artUrl);
+    }
+
     // Cache the pair atomically so an incomplete interstitial can never be displayed.
     static synchronized void prepare(InterstitialConfig config, @Nullable Listener listener) {
         if (config.iconUrl == null || config.artUrl == null) {
