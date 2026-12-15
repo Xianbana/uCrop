@@ -2,4 +2,5 @@
 jdk:
   - openjdk17
 install:
+  - sed -i 's|mirrors.huaweicloud.com/gradle/|services.gradle.org/distributions/|' gradle/wrapper/gradle-wrapper.properties
   - ./gradlew :ucrop:publishToMavenLocal
