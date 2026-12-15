@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ucrop_interstitial_video_ad_label">Reklama</string>
+    <string name="ucrop_interstitial_video_countdown">%1$d s</string>
+    <string name="ucrop_interstitial_video_close">Zavrieť reklamu</string>
+    <string name="ucrop_interstitial_video_open_link">Otvoriť odkaz reklamy</string>
+    <string name="ucrop_interstitial_video_loading">Sťahuje sa video…</string>
+    <string name="ucrop_interstitial_video_unavailable">Video sa nepodarilo načítať. Skúste to znova.</string>
+</resources>

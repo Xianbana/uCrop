@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ucrop_interstitial_video_ad_label">광고</string>
+    <string name="ucrop_interstitial_video_countdown">%1$d초</string>
+    <string name="ucrop_interstitial_video_close">광고 닫기</string>
+    <string name="ucrop_interstitial_video_open_link">광고 링크 열기</string>
+    <string name="ucrop_interstitial_video_loading">동영상 다운로드 중…</string>
+    <string name="ucrop_interstitial_video_unavailable">동영상을 불러오지 못했습니다. 다시 시도하세요.</string>
+</resources>

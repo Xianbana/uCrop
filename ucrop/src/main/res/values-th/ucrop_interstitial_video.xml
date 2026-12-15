@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ucrop_interstitial_video_ad_label">โฆษณา</string>
+    <string name="ucrop_interstitial_video_countdown">%1$d วินาที</string>
+    <string name="ucrop_interstitial_video_close">ปิดโฆษณา</string>
+    <string name="ucrop_interstitial_video_open_link">เปิดลิงก์โฆษณา</string>
+    <string name="ucrop_interstitial_video_loading">กำลังดาวน์โหลดวิดีโอ…</string>
+    <string name="ucrop_interstitial_video_unavailable">โหลดวิดีโอไม่ได้ โปรดลองอีกครั้ง</string>
+</resources>

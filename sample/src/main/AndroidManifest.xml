@@ -39,7 +39,7 @@
             android:screenOrientation="portrait" />
 
         <activity
-            android:name=".PromotionTestActivity"
+            android:name=".InterstitialTestActivity"
             android:exported="false"
             android:screenOrientation="portrait" />
 

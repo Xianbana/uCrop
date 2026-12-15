@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ucrop_interstitial_video_ad_label">Reklam</string>
+    <string name="ucrop_interstitial_video_countdown">%1$d sn</string>
+    <string name="ucrop_interstitial_video_close">Reklamı kapat</string>
+    <string name="ucrop_interstitial_video_open_link">Reklam bağlantısını aç</string>
+    <string name="ucrop_interstitial_video_loading">Video indiriliyor…</string>
+    <string name="ucrop_interstitial_video_unavailable">Video yüklenemedi. Tekrar deneyin.</string>
+</resources>

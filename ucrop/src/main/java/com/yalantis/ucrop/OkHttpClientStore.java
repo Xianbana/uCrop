@@ -18,7 +18,7 @@ public class OkHttpClientStore {
      *         and store it
      */
     @NonNull
-    public OkHttpClient getClient() {
+    public synchronized OkHttpClient getClient() {
         if (client == null) {
             client = new OkHttpClient();
         }
@@ -29,7 +29,7 @@ public class OkHttpClientStore {
      * @param client OkHttpClient for downloading bitmap form remote Uri,
      *               it may contain any preferences you need
      */
-    void setClient(@NonNull OkHttpClient client) {
+    synchronized void setClient(@NonNull OkHttpClient client) {
         this.client = client;
     }
 }

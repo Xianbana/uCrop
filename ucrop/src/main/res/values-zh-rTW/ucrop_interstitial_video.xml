@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ucrop_interstitial_video_ad_label">廣告</string>
+    <string name="ucrop_interstitial_video_countdown">%1$d 秒</string>
+    <string name="ucrop_interstitial_video_close">關閉廣告</string>
+    <string name="ucrop_interstitial_video_open_link">開啟廣告連結</string>
+    <string name="ucrop_interstitial_video_loading">正在下載影片…</string>
+    <string name="ucrop_interstitial_video_unavailable">影片載入失敗，請再試一次。</string>
+</resources>

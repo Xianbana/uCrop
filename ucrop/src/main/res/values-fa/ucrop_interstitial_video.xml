@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ucrop_interstitial_video_ad_label">تبلیغ</string>
+    <string name="ucrop_interstitial_video_countdown">%1$d ثانیه</string>
+    <string name="ucrop_interstitial_video_close">بستن تبلیغ</string>
+    <string name="ucrop_interstitial_video_open_link">باز کردن پیوند تبلیغ</string>
+    <string name="ucrop_interstitial_video_loading">در حال دانلود ویدیو…</string>
+    <string name="ucrop_interstitial_video_unavailable">ویدیو بارگذاری نشد. دوباره تلاش کنید.</string>
+</resources>

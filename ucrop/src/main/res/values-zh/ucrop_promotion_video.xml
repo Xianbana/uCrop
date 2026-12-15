@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="ucrop_promotion_video_ad_label">广告</string>
-    <string name="ucrop_promotion_video_countdown">%1$d 秒</string>
-    <string name="ucrop_promotion_video_close">关闭广告</string>
-    <string name="ucrop_promotion_video_open_link">打开广告链接</string>
-    <string name="ucrop_promotion_video_loading">正在下载推广视频…</string>
-    <string name="ucrop_promotion_video_unavailable">视频加载失败，请重试。</string>
-</resources>

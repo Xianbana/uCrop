@@ -1,7 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
-        <activity android:name="com.yalantis.ucrop.PromotionHostActivity"
+        <!-- Test-only foreground entry for devices that restrict background activity launches. -->
+        <activity android:name="android.app.Activity" android:exported="true"
+            android:permission="android.permission.DUMP" android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+        <activity android:name="com.yalantis.ucrop.interstitial.InterstitialHostActivity"
             android:exported="false" android:theme="@android:style/Theme.Material.Light.NoActionBar" />
         <activity android:name="com.yalantis.ucrop.CropFragmentHostActivity"
             android:exported="false" android:theme="@android:style/Theme.Material.Light.NoActionBar" />
